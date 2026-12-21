@@ -12,10 +12,14 @@ static bool containsAction(QMenu &menu) {
             for (const auto item : action->menu()->actions())
                 names << (item->isSeparator() ? "-" : item->text().remove('&'));
             fprintf(stderr, "%s\n", qPrintable(names.join(" | ")));
-            return names ==
-                   QStringList{
-                       "Compress or Edit Video…", "Export with Last Settings", "Convert…",         "-",
-                       "Compress to 8 MB",        "Compress to 16 MB",         "Compress to 25 MB"};
+            return names == QStringList{"Compress or Edit Video…",
+                                        "Export with Last Settings",
+                                        "Convert…",
+                                        "-",
+                                        "Compress (No Size Limit)",
+                                        "Compress to 8 MB",
+                                        "Compress to 16 MB",
+                                        "Compress to 25 MB"};
         }
         if (action->menu() && containsAction(*action->menu()))
             return true;

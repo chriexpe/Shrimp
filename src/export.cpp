@@ -2,18 +2,38 @@
 
 #include "export.h"
 
+#include "auto_plan.h"
 #include <QDir>
+#include <QtConcurrentRun>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <stdio.h>
 
 Export::~Export() {
+    cancelled = true;
+    worker.waitForFinished();
     process.disconnect(this);
     if (process.state() != QProcess::NotRunning) {
         process.kill();
         process.waitForFinished();
     }
+}
+
+void Export::prepareAndStart(std::function<Plan()> preparePlan, const QString &path) {
+    if (running())
+        return;
+    preparing = true;
+    cancelled = false;
+    connect(&worker, &QFutureWatcherBase::finished, this, [this, path] {
+        worker.disconnect(this);
+        preparing = false;
+        if (cancelled)
+            return complete({}, {});
+        start(worker.result(), path);
+    });
+    emit progress(0, "Checking available encoders…");
+    worker.setFuture(QtConcurrent::run(std::move(preparePlan)));
 }
 
 void Export::start(Plan request, const QString &path) {
@@ -55,16 +75,52 @@ void Export::start(Plan request, const QString &path) {
         }
     });
 
-    // With ample room, try one quality pass instead of inflating a short clip.
-    const double pixelsPerSecond = double(plan.output.width()) * plan.output.height() *
-                                   (plan.edit.fps ? plan.edit.fps : qMax(plan.source.fps, 24.));
-    runPass(plan.videoBps && plan.videoBps < pixelsPerSecond * 0.24 ? targetPass() : Pass::Quality);
+    connect(&worker, &QFutureWatcherBase::finished, this, [this] {
+        if (cancelled)
+            return complete({}, {});
+        plan = worker.result();
+        if (!plan.error.isEmpty())
+            return complete({}, plan.error);
+        if (corrections) {
+            // No filters or pixel format changed. The two-pass encoder can reuse its analysis.
+            return runPass(pass == Pass::Final ? Pass::Final : targetPass());
+        }
+        runPass(plan.useQualityPass ? Pass::Quality : targetPass());
+    });
+    prepare();
+}
+
+void Export::prepare() {
+    if (!plan.sample)
+        return runPass(plan.remux || !plan.videoBps || plan.useQualityPass ? Pass::Quality
+                                                                           : targetPass());
+    emit progress(0, "Sampling");
+    worker.setFuture(QtConcurrent::run([this, request = plan, dir = scratch->path()]() mutable {
+        refineAutoPlan(request, dir, cancelled);
+        return request;
+    }));
+}
+
+void Export::inspectOvershoot(qint64 bytes) {
+    ++corrections;
+    emit progress(0, "Checking size");
+    worker.setFuture(QtConcurrent::run([this, request = plan, file = output, bytes]() mutable {
+        const auto videoBytes = measureVideoPacketBytes(file, cancelled);
+        if (!request.fitAgain(bytes, videoBytes))
+            request.error = "Could not fit this clip. Increase the limit or shorten the video.";
+        else if (!request.edit.cpuFallback.name.isEmpty()) {
+            request.edit.encoder = request.edit.cpuFallback;
+            request.edit.cpuFallback = {};
+        }
+        return request;
+    }));
 }
 
 void Export::cancel() {
     if (running()) {
         cancelled = true;
-        process.kill();
+        if (process.state() != QProcess::NotRunning)
+            process.kill();
     }
 }
 
@@ -75,6 +131,15 @@ Pass Export::targetPass() const {
 void Export::runPass(Pass next) {
     pass = next;
     phase = plan.remux ? "Copying streams" : pass == Pass::Analysis ? "Analyzing" : "Encoding";
+    if (plan.sample || plan.edit.qualityCompression) {
+        const auto fps = plan.outputFps ? plan.outputFps : plan.source.fps;
+        phase += QString(" · %1 · %2 × %3")
+                     .arg(plan.edit.encoder.label())
+                     .arg(plan.output.width())
+                     .arg(plan.output.height());
+        if (fps > 0)
+            phase += QString(" · %1 fps").arg(fps, 0, 'g', 4);
+    }
     if (corrections)
         phase += " · adjusting size";
     errors.clear();
@@ -93,6 +158,8 @@ void Export::passFinished(int code, QProcess::ExitStatus status) {
     const qint64 bytes = QFileInfo(output).size();
     if (bytes <= 0)
         return complete({}, "FFmpeg produced no output.");
+    if (plan.edit.onlyIfSmaller && bytes >= plan.source.bytes)
+        return complete({}, "The original is already smaller or the same size. No copy was saved.");
     if (plan.edit.limit && bytes > plan.edit.limit) {
         if (plan.remux) {
             // Container changes can push a stream copy over the limit.
@@ -101,13 +168,12 @@ void Export::passFinished(int code, QProcess::ExitStatus status) {
             plan = planExport(source, plan.edit);
             if (!plan.error.isEmpty())
                 return complete({}, plan.error);
+            return prepare();
         }
         if (pass == Pass::Quality)
             return runPass(targetPass());
-        if (corrections < 2 && plan.fitAgain(bytes)) {
-            ++corrections;
-            return runPass(targetPass());
-        }
+        if (corrections < 2)
+            return inspectOvershoot(bytes);
         return complete({}, "Could not fit this clip. Increase the limit or shorten the video.");
     }
 
@@ -120,6 +186,7 @@ void Export::passFinished(int code, QProcess::ExitStatus status) {
 
 void Export::complete(const QString &path, const QString &error) {
     process.disconnect(this);
+    worker.disconnect(this);
     scratch.reset();
     emit finished(path, error);
 }

@@ -16,9 +16,10 @@ public:
         setCapabilities(Killable);
         setProperty("immediateProgressReporting", true);
         setProperty("destUrl", QUrl::fromLocalFile(destination).toString(QUrl::FullyEncoded));
-        title = plan.edit.limit
-                    ? QString("Compressing video to %1 MB")
-                          .arg(QLocale().toString(plan.edit.limit / 1000000., 'g', 7))
+        title = plan.edit.limit ? QString("Compressing video to %1 MB")
+                                      .arg(QLocale().toString(plan.edit.limit / 1000000., 'g', 7))
+                : plan.edit.qualityCompression
+                    ? QString("Compressing video without a size limit")
                     : QString("Converting video to %1").arg(extension(plan.edit.format).toUpper());
         connect(&task, &Export::progress, this, [this](int percent, const QString &phase) {
             if (phase != previous) {

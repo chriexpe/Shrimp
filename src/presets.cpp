@@ -28,8 +28,8 @@ Preset readPreset() {
     const auto side = values.value("Resolution", -1).toInt();
     if (QList<int>{0, 1080, 720, 480, 360}.contains(side))
         preset.shortSide = side;
-    const auto fps = values.value("Frame rate").toInt();
-    if (QList<int>{60, 30, 24, 15}.contains(fps))
+    const auto fps = values.value("Frame rate", -1).toInt();
+    if (QList<int>{0, 60, 30, 24, 15}.contains(fps))
         preset.fps = fps;
     return preset;
 }
@@ -56,6 +56,7 @@ void Editor::restorePreset() {
 void Editor::loadEncoders(QString preferred, bool gpu, bool force) {
     // Keep the preview and editing controls responsive while testing local drivers.
     checking = true;
+    preferencesButton->setEnabled(false);
     codec->clear();
     codec->addItem("Checking…");
     codec->setEnabled(false);
@@ -64,6 +65,7 @@ void Editor::loadEncoders(QString preferred, bool gpu, bool force) {
         encoders = watcher->result();
         watcher->deleteLater();
         checking = false;
+        preferencesButton->setEnabled(true);
         refreshCodecs(preferred, gpu);
         updatePlan();
     });
@@ -92,6 +94,49 @@ int preferredEncoder(const QList<Encoder> &encoders, Format container, const QSt
     return best;
 }
 
+Plan autoCodecPlan(const Source &source, Edit edit, const QList<Encoder> &encoders, bool gpu) {
+    const auto index = preferredEncoder(encoders, edit.format, {}, gpu);
+    if (index < 0) {
+        Plan plan;
+        plan.error = "No working video encoder for this format. Check your FFmpeg installation.";
+        return plan;
+    }
+    if (!edit.limit) {
+        // Unlimited Auto optimizes for visual quality at the selected geometry.
+        // Choose the codec before applying the CPU or GPU preference.
+        edit.qualityCompression = true;
+        edit.encoder = encoders[index];
+        for (const auto &codec : {"av1", "hevc"}) {
+            const int candidate = preferredEncoder(encoders, edit.format, codec, gpu);
+            if (candidate >= 0 && encoders[candidate].codec == codec) {
+                edit.encoder = encoders[candidate];
+                break;
+            }
+        }
+        return planExport(source, edit);
+    }
+    // Preserve compatible streams even if Auto would choose a different codec for encoding.
+    for (const auto &encoder : encoders) {
+        if (encoder.codec == source.video && encoder.formats.contains(edit.format)) {
+            edit.encoder = encoder;
+            const auto copy = planExport(source, edit);
+            if (copy.remux)
+                return copy;
+            break;
+        }
+    }
+    edit.encoder = encoders[index];
+    for (const auto &encoder : encoders) {
+        if (!encoder.formats.contains(edit.format) || encoder.hardware())
+            continue;
+        if (edit.encoder.codec == "h264" && encoder.name == "libx265")
+            edit.autoHevc = encoder;
+        if (edit.encoder.hardware() && encoder.codec == edit.encoder.codec)
+            edit.cpuFallback = encoder;
+    }
+    return planExport(source, edit);
+}
+
 void Editor::refreshCodecs(QString preferred, bool gpu) {
     if (checking)
         return;
@@ -99,6 +144,8 @@ void Editor::refreshCodecs(QString preferred, bool gpu) {
     const auto best = preferredEncoder(encoders, container, preferred, gpu);
     const QSignalBlocker block(codec);
     codec->clear();
+    if (best >= 0)
+        codec->addItem("Auto", -1);
     for (int i = 0; i < encoders.size(); ++i) {
         const auto &item = encoders[i];
         if (!item.formats.contains(container))
@@ -107,7 +154,8 @@ void Editor::refreshCodecs(QString preferred, bool gpu) {
         codec->addItem(item.label(), i);
         codec->setItemData(index, (item.name + " " + item.device).trimmed(), Qt::ToolTipRole);
     }
-    codec->setCurrentIndex(codec->findData(best));
+    const bool automatic = preferred.isEmpty() || preferred == "auto";
+    codec->setCurrentIndex(codec->findData(automatic ? -1 : best));
     codec->setEnabled(codec->count() > 0);
 }
 
@@ -116,8 +164,9 @@ void Editor::savePreset() const {
     values.setValue("limited", limited->isChecked());
     values.setValue("megabytes", amount->value());
     values.setValue("format", extension(plan.edit.format));
-    values.setValue("codec", plan.edit.encoder.codec);
-    values.setValue("gpu", plan.edit.encoder.hardware());
+    const bool automatic = codec->currentData().toInt() == -1;
+    values.setValue("codec", automatic ? "auto" : plan.edit.encoder.codec);
+    values.setValue("gpu", !automatic && plan.edit.encoder.hardware());
     for (auto *box : {resolution, fps})
         values.setValue(box->objectName(), box->currentData());
     if (!source.audio.isEmpty())

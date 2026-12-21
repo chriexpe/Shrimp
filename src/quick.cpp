@@ -3,19 +3,20 @@
 #include "quick.h"
 #include "appearance.h"
 #include "desktop_export.h"
+#include "preferences.h"
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
-#include <QFutureWatcher>
 #include <QGridLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QTimer>
-#include <QtConcurrentRun>
+#include <limits>
+#include <memory>
 
-Plan quickPlan(const Source &source, const QList<Encoder> &encoders, const Preset &preset) {
+static Edit quickEdit(const Source &source, const Preset &preset) {
     Edit edit;
     edit.crop = QRect(QPoint(), source.size);
     edit.endMs = source.durationMs;
@@ -24,21 +25,48 @@ Plan quickPlan(const Source &source, const QList<Encoder> &encoders, const Prese
     edit.shortSide = preset.shortSide;
     edit.fps = preset.fps;
     edit.mute = preset.mute && !source.audio.isEmpty();
-    const int index = preferredEncoder(encoders, preset.format, preset.codec, preset.gpu);
-    if (index < 0 || encoders[index].codec != preset.codec) {
+    edit.priority = preset.priority;
+    edit.preserveAudio = preset.preserveAudio;
+    edit.legacy = preset.codec == "legacy";
+    edit.qualityCompression = !preset.limited && (preset.shortcut || preset.codec == "auto");
+    edit.onlyIfSmaller = edit.qualityCompression &&
+                         (preset.shortcut || (!edit.mute && edit.fps <= 0 && edit.shortSide <= 0));
+    return edit;
+}
+
+Plan quickPlan(const Source &source, const QList<Encoder> &encoders, const Preset &preset) {
+    auto edit = quickEdit(source, preset);
+    if (preset.codec == "auto") {
+        const bool gpu = preset.gpu || (!preset.shortcut && !preset.limited);
+        return autoCodecPlan(source, edit, encoders, gpu);
+    }
+    const auto desired = edit.legacy              ? QString("h264")
+                         : preset.codec == "best" ? bestQualityCodec(encoders, edit.format)
+                                                  : preset.codec;
+    const int index = preferredEncoder(encoders, edit.format, desired, preset.gpu);
+    if (index < 0 || encoders[index].codec != desired) {
         Plan failed;
-        failed.error = "This video codec is unavailable. Open the editor to choose another encoder.";
+        failed.error =
+            preset.shortcut
+                ? "This video codec is unavailable. Check Dolphin compression preferences in Shrimp."
+                : "This video codec is unavailable. Open the editor to choose another encoder.";
         return failed;
     }
     edit.encoder = encoders[index];
+    if (preset.shortcut && preset.limited && edit.encoder.hardware()) {
+        const auto &cpu = encoders[preferredEncoder(encoders, edit.format, desired, false)];
+        if (!cpu.hardware() && cpu.codec == desired)
+            edit.cpuFallback = cpu;
+    }
     return planExport(source, edit);
 }
 
 QString quickDestination(const Plan &plan) {
     const QFileInfo input(plan.source.path);
     const auto &edit = plan.edit;
-    const auto tag =
-        edit.limit ? QString::number(edit.limit / 1000000., 'g', 7) + "MB" : edit.encoder.codec;
+    const auto tag = edit.limit                ? QString::number(edit.limit / 1000000., 'g', 7) + "MB"
+                     : edit.qualityCompression ? QString("compressed")
+                                               : edit.encoder.codec;
     const auto base = input.dir().filePath(input.completeBaseName() + "-" + tag);
     const auto suffix = "." + extension(edit.format);
     auto path = base + suffix;
@@ -86,6 +114,7 @@ bool chooseConversion(const Source &source, const QList<Encoder> &encoders, Pres
         QObject::connect(button, &QPushButton::clicked, &dialog, [&, encoder] {
             preset = {};
             preset.limited = false;
+            preset.fps = 0;
             preset.format = Format(group.checkedId());
             preset.codec = encoder.codec;
             preset.gpu = encoder.hardware();
@@ -121,58 +150,63 @@ bool chooseConversion(const Source &source, const QList<Encoder> &encoders, Pres
 
 int runQuick(const Source &source, Preset preset, bool convert) {
     qApp->setQuitOnLastWindowClosed(false);
-    QProgressDialog checking("Checking available encoders…", "Cancel", 0, 0);
-    QTimer delay;
-    delay.setSingleShot(true);
-    QObject::connect(&delay, &QTimer::timeout, &checking, &QProgressDialog::show);
-    delay.start(400);
-    QFutureWatcher<QList<Encoder>> watcher;
-    QEventLoop wait;
-    QObject::connect(&watcher, &QFutureWatcherBase::finished, &wait, &QEventLoop::quit);
-    QObject::connect(&checking, &QProgressDialog::canceled, &wait, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run(availableEncoders, false));
-    wait.exec();
-    delay.stop();
-    if (checking.wasCanceled())
-        return 0;
-    checking.reset();
-    const auto encoders = watcher.result();
-    if (encoders.isEmpty()) {
-        QMessageBox::warning(nullptr, "Shrimp", "No working video encoders found. Check FFmpeg.");
-        return 1;
-    }
-    if (convert && !chooseConversion(source, encoders, preset))
-        return 0;
-    const auto plan = quickPlan(source, encoders, preset);
-    if (!plan.error.isEmpty()) {
-        QMessageBox::warning(nullptr, "Shrimp", plan.error);
-        return 1;
+    // A size shortcut already determines the filename. Start its Plasma job before
+    // discovery so even a cold cache can be checked and cancelled without a window.
+    Plan plan;
+    const bool prepareInBackground =
+        !convert && (preset.shortcut || preset.limited || preset.codec == "auto");
+    if (!prepareInBackground) {
+        const auto encoders = availableEncoders();
+        if (encoders.isEmpty()) {
+            QMessageBox::warning(nullptr, "Shrimp", "No working video encoders found. Check FFmpeg.");
+            return 1;
+        }
+        if (convert && !chooseConversion(source, encoders, preset))
+            return 0;
+        plan = quickPlan(source, encoders, preset);
+        if (!plan.error.isEmpty()) {
+            QMessageBox::warning(nullptr, "Shrimp", plan.error);
+            return 1;
+        }
+    } else {
+        plan.source = source;
+        plan.edit = quickEdit(source, preset);
     }
     const auto path = quickDestination(plan);
     Export task;
-    QProgressDialog fallback("Preparing export…", "Cancel", 0, 100);
-    const bool tracked = trackExport(task, plan, path);
-    if (!tracked) {
-        fallback.show();
-        QObject::connect(&fallback, &QProgressDialog::canceled, &task, &Export::cancel);
-        QObject::connect(&task, &Export::progress, &fallback, [&](int percent, const QString &phase) {
-            fallback.setLabelText(phase);
-            fallback.setValue(percent);
-        });
+    // QProgressDialog starts its own force-show timer even if show() is never called.
+    std::unique_ptr<QProgressDialog> fallback;
+    if (!trackExport(task, plan, path)) {
+        fallback = std::make_unique<QProgressDialog>("Preparing export…", "Cancel", 0, 100);
+        fallback->setWindowFlag(Qt::WindowMinimizeButtonHint);
+        fallback->setAttribute(Qt::WA_ShowWithoutActivating);
+        fallback->setMinimumDuration(std::numeric_limits<int>::max());
+        QTimer::singleShot(400, fallback.get(), &QWidget::showMinimized);
+        QObject::connect(fallback.get(), &QProgressDialog::canceled, &task, &Export::cancel);
+        QObject::connect(&task, &Export::progress, fallback.get(),
+                         [&](int percent, const QString &phase) {
+                             fallback->setLabelText(phase);
+                             fallback->setValue(percent);
+                         });
     }
     QObject::connect(
         &task, &Export::finished, &task,
-        [&](const QString &result, const QString &error) {
-            if (!tracked) {
-                fallback.hide();
+        [&](const QString &, const QString &error) {
+            if (fallback) {
+                fallback.reset();
                 if (!error.isEmpty())
                     QMessageBox::warning(nullptr, "Shrimp", error.left(500));
-                else if (!result.isEmpty())
-                    QMessageBox::information(nullptr, "Shrimp", "Saved " + result);
             }
             qApp->exit(error.isEmpty() ? 0 : 1);
         },
         Qt::QueuedConnection);
-    QTimer::singleShot(0, &task, [&] { task.start(plan, path); });
+    QTimer::singleShot(0, &task, [&] {
+        if (prepareInBackground) {
+            task.prepareAndStart(
+                [source, preset] { return quickPlan(source, availableEncoders(), preset); }, path);
+        } else {
+            task.start(plan, path);
+        }
+    });
     return qApp->exec();
 }

@@ -61,6 +61,7 @@ private:
     QMap<int, QPushButton *> sizes;
     QList<QPushButton *> crops;
     QLineEdit *destination;
+    QPushButton *preferencesButton = new QPushButton;
     QProgressBar *progress = new QProgressBar;
     QPushButton *save = new QPushButton, *cancel = new QPushButton("Cancel");
     QPushButton *open = new QPushButton("Open video"), *folder = new QPushButton("Open folder");

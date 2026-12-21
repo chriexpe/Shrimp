@@ -3,8 +3,11 @@
 #pragma once
 
 #include "plan.h"
+#include <QFutureWatcher>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <atomic>
+#include <functional>
 #include <memory>
 
 // Each attempt writes only to its private directory on the destination filesystem.
@@ -13,15 +16,18 @@ class Export : public QObject {
 public:
     using QObject::QObject;
     ~Export() override;
+    void prepareAndStart(std::function<Plan()> preparePlan, const QString &destination);
     void start(Plan plan, const QString &destination);
     void cancel();
-    bool running() const { return bool(scratch); }
+    bool running() const { return preparing || bool(scratch); }
 
 signals:
     void progress(int percent, const QString &phase);
     void finished(const QString &path, const QString &error);
 
 private:
+    void prepare();
+    void inspectOvershoot(qint64 bytes);
     void runPass(Pass next);
     Pass targetPass() const;
     void passFinished(int code, QProcess::ExitStatus status);
@@ -33,6 +39,8 @@ private:
     QProcess process;
     Pass pass = Pass::Quality;
     int corrections = 0;
-    bool cancelled = false;
+    bool preparing = false;
+    std::atomic_bool cancelled{false};
+    QFutureWatcher<Plan> worker;
     QByteArray errors;
 };

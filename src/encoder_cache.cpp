@@ -25,7 +25,7 @@ static QString id(const Encoder &encoder) {
 QString signature(const QList<Encoder> &candidates) {
     // Metadata only. Launching ffmpeg even to print its version adds to every open.
     // Bump when the probe arguments or the stored format changes.
-    constexpr int revision = 1;
+    constexpr int revision = 2;
     QJsonArray key{revision, QSysInfo::kernelVersion(), QSysInfo::currentCpuArchitecture()};
     auto identify = [&](const QFileInfo &file) {
         key.append(file.canonicalFilePath());

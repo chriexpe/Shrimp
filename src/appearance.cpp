@@ -65,6 +65,7 @@ void apply(QWidget *window) {
         QCheckBox:focus { color: @link; }
         QCheckBox::indicator:focus { border: 1px solid @link; width: 34px; height: 18px; }
         QPushButton { background: transparent; padding: 0 12px; }
+        QPushButton#preferences { padding: 0; font-size: 18px; }
         QPushButton#mark { border-color: transparent; padding: 0; }
         QPushButton:hover, QComboBox:hover { background: @hover; }
         QPushButton:pressed { background: @accentSoft; color: @link; }

@@ -8,10 +8,14 @@
 #include <QSet>
 #include <QTemporaryDir>
 
-QString Encoder::label() const {
+QString Encoder::codecLabel() const {
     static const QMap<QString, QString> labels{
         {"h264", "H.264"}, {"hevc", "H.265"}, {"vvc", "H.266"}, {"av1", "AV1"}, {"vp9", "VP9"}};
-    return labels.value(codec, codec) + (hardware() ? " · GPU" : " · CPU");
+    return labels.value(codec, codec);
+}
+
+QString Encoder::label() const {
+    return codecLabel() + (hardware() ? " · GPU" : " · CPU");
 }
 
 QStringList Encoder::deviceOptions() const {
@@ -25,41 +29,84 @@ void Encoder::prepareFrames(QStringList &filters) const {
         filters << "format=nv12" << "hwupload";
 }
 
-QStringList Encoder::videoOptions(int bps) const {
+QStringList Encoder::videoOptions(int bps, Pass pass, Format format, Priority priority) const {
+    const bool fast = priority == Priority::Speed;
+    const bool quality = priority == Priority::Quality;
     QStringList args{"-threads", "6", "-c:v", name};
-    if (!hardware())
-        args << "-pix_fmt" << (name == "libvvenc" ? "yuv420p10le" : "yuv420p");
-    if (name == "libx264" || name == "libx265") {
-        args << "-preset" << "veryfast";
-        if (name == "libx265")
-            args << "-x265-params" << "pools=4:log-level=error";
+    if (!hardware()) {
+        // Keep the pixel format identical for both passes and any bitrate retries.
+        const bool tenBit = name == "libvvenc" || name == "libx265" || name == "libsvtav1";
+        args << "-pix_fmt" << (tenBit ? "yuv420p10le" : "yuv420p");
+    }
+    if (codec == "hevc" && format == Format::Mp4)
+        args << "-tag:v" << "hvc1";
+
+    if (name == "libx264") {
+        args << "-preset" << (fast ? "veryfast" : quality ? "slow" : "medium");
+    } else if (name == "libx265") {
+        args << "-preset" << (fast ? "veryfast" : quality ? "slow" : "medium");
+        QString params = "pools=4:log-level=error";
+        if (pass == Pass::Analysis)
+            params += ":pass=1:no-slow-firstpass=1:stats=analysis.log";
+        else if (pass == Pass::Final)
+            params += ":pass=2:stats=analysis.log";
+        args << "-x265-params" << params;
     } else if (name == "libvpx-vp9" || name == "libaom-av1") {
-        args << "-row-mt" << "1" << "-cpu-used" << (codec == "vp9" ? "4" : "6");
+        args << "-row-mt" << "1" << "-cpu-used"
+             << (codec == "vp9" ? (fast      ? "5"
+                                   : quality ? "2"
+                                             : "4")
+                                : (fast      ? "8"
+                                   : quality ? "4"
+                                             : "6"));
     } else if (name == "libsvtav1") {
-        args << "-preset" << "8" << "-svtav1-params" << "lp=2";
+        args << "-preset" << (fast ? "10" : quality ? "6" : "8");
+        if (bps > 0) {
+            // SVT-AV1 4.x rejects -b:v with -maxrate; CRF + mbr caps bitrate across versions.
+            const int mbrKbps = qMax(60, int(bps * 0.86 / 1000.0));
+            return args << "-crf" << "26" << "-svtav1-params" << QString("lp=2:mbr=%1").arg(mbrKbps);
+        }
+        args << "-svtav1-params" << "lp=2";
     } else if (name == "librav1e") {
-        args << "-speed" << "8";
+        args << "-speed" << (fast ? "10" : quality ? "6" : "8");
     } else if (name == "libvvenc") {
-        args << "-preset" << "faster";
+        args << "-preset" << (quality ? "medium" : "faster");
+    } else if (name.endsWith("_nvenc")) {
+        args << "-preset" << (fast ? "p3" : quality ? "p7" : "p6") << "-spatial-aq" << "1";
     }
 
-    if (bps)
-        return args << "-b:v" << QString::number(bps);
+    if (twoPass() && name != "libx265" && (pass == Pass::Analysis || pass == Pass::Final))
+        args << "-pass" << (pass == Pass::Analysis ? "1" : "2") << "-passlogfile" << "analysis";
+    if (bps > 0) {
+        args << "-b:v" << QString::number(bps);
+        if (pass == Pass::Bitrate || hardware()) {
+            if (name.endsWith("_nvenc"))
+                args << "-rc" << "vbr";
+            args << "-maxrate" << QString::number(int(bps * 1.25)) << "-bufsize"
+                 << QString::number(int(bps * 2.0));
+        }
+        return args;
+    }
+    const QString qp = quality ? "20" : "23";
     if (name.endsWith("_vaapi"))
-        return args << "-rc_mode" << "CQP" << "-global_quality" << (codec == "av1" ? "100" : "23");
+        return args << "-rc_mode" << "CQP" << "-global_quality"
+                    << (codec == "av1" ? (quality ? "84" : "100") : qp);
     if (name.endsWith("_nvenc"))
-        return args << "-rc" << "constqp" << "-qp" << "23";
+        return args << "-rc" << "vbr" << "-cq" << qp << "-b:v" << "0";
     if (name.endsWith("_qsv"))
-        return args << "-global_quality" << "23";
+        return args << "-global_quality" << qp;
     if (name == "libvvenc" || name == "librav1e")
-        return args << "-qp" << (codec == "vvc" ? "28" : "80");
+        return args << "-qp" << (codec == "vvc" ? (quality ? "25" : "28") : (quality ? "68" : "80"));
     if (name == "libvpx-vp9" || name == "libaom-av1")
         args << "-b:v" << "0";
-    return args << "-crf" << (codec == "h264" ? "20" : codec == "hevc" ? "23" : "30");
+    const int crf = codec == "h264" ? 21 : codec == "hevc" ? 24 : 30;
+    return args << "-crf" << QString::number(crf - (quality ? 3 : 0));
 }
 
-static bool runProbe(const QStringList &args, QByteArray *output = nullptr) {
+static bool runProbe(const QStringList &args, QByteArray *output = nullptr,
+                     const QString &directory = {}) {
     QProcess process;
+    process.setWorkingDirectory(directory);
     process.start("ffmpeg", args);
     if (!process.waitForFinished(4000)) {
         process.kill();
@@ -73,13 +120,24 @@ static bool runProbe(const QStringList &args, QByteArray *output = nullptr) {
 
 static QList<Format> checkFormats(const Encoder &encoder, const QTemporaryDir &dir) {
     // A listed GPU encoder can fail at initialization, or have no access to its device.
-    QStringList args{"-v", "error", "-nostdin", "-y", "-abort_on", "empty_output_stream"};
+    QStringList args{"-v", "error", "-nostdin", "-y"};
     args += encoder.deviceOptions();
     args << "-f" << "lavfi" << "-i" << "testsrc2=size=320x240:rate=24" << "-frames:v" << "4" << "-an";
     QStringList filters{"setsar=1"};
     encoder.prepareFrames(filters);
     args << "-vf" << filters.join(',');
-    if (!runProbe(args + encoder.videoOptions(500000) + QStringList{"-f", "null", "-"}))
+    // Exercise the export rate control, including actual stats generation and consumption.
+    if (encoder.twoPass()) {
+        if (!runProbe(args + encoder.videoOptions(500000, Pass::Analysis, Format::Mkv) +
+                          QStringList{"-f", "null", "-"},
+                      nullptr, dir.path()))
+            return {};
+    }
+    args << "-abort_on" << "empty_output_stream";
+    const Pass pass = encoder.twoPass() ? Pass::Final : Pass::Bitrate;
+    if (!runProbe(args + encoder.videoOptions(500000, pass, Format::Mkv) +
+                      QStringList{"-f", "null", "-"},
+                  nullptr, dir.path()))
         return {};
     QList<Format> formats;
     for (Format f : {Format::Mp4, Format::WebM, Format::Mkv}) {
@@ -88,7 +146,8 @@ static QList<Format> checkFormats(const Encoder &encoder, const QTemporaryDir &d
         if (f == Format::Mp4 && encoder.codec == "vp9")
             continue;
         const auto path = dir.filePath("sample." + extension(f));
-        if (runProbe(args + encoder.videoOptions(0) + QStringList{path}) && QFileInfo(path).size() > 0)
+        if (runProbe(args + encoder.videoOptions(0, Pass::Quality, f) + QStringList{path}) &&
+            QFileInfo(path).size() > 0)
             formats.append(f);
     }
     return formats;

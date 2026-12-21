@@ -2,6 +2,7 @@
 
 #include "plan.h"
 
+#include "auto_plan.h"
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -21,7 +22,7 @@ QString extension(Format format) {
     return {};
 }
 
-static const QStringList localInput{
+const QStringList localInput{
     "-protocol_whitelist", "file", "-format_whitelist",
     "mov,matroska,avi,mpeg,mpegts,flv,asf,ogg,webm,m4v,h264,hevc,3gp,rm,dv,mxf"};
 
@@ -60,8 +61,11 @@ Source parseProbe(const QString &path, const QByteArray &json) {
     for (const auto &item : root["streams"].toArray()) {
         const auto stream = item.toObject();
         const auto kind = stream["codec_type"].toString();
-        if (kind == "audio" && source.audio.isEmpty())
+        if (kind == "audio" && source.audio.isEmpty()) {
             source.audio = stream["codec_name"].toString();
+            source.audioChannels = stream["channels"].toInt();
+            source.audioBps = stream["bit_rate"].toString().toInt();
+        }
         if (kind != "video" || !source.video.isEmpty() ||
             stream["disposition"].toObject()["attached_pic"].toInt())
             continue;
@@ -84,7 +88,11 @@ Source parseProbe(const QString &path, const QByteArray &json) {
             if (rotation % 180)
                 source.size.transpose();
         }
-        source.fps = ratio(stream["avg_frame_rate"].toString(), '/');
+        const double avgFps = ratio(stream["avg_frame_rate"].toString(), '/');
+        const double rFps = ratio(stream["r_frame_rate"].toString(), '/');
+        // A rounded container duration can report 59.9999985 for a 60 fps recording.
+        source.fps = avgFps > 0 && (!rFps || std::abs(avgFps - rFps) > 0.0001) ? avgFps : rFps;
+        source.vfr = (avgFps > 0 && rFps > 0 && std::abs(rFps - avgFps) / avgFps > 0.05);
         if (seconds <= 0)
             seconds = stream["duration"].toString().toDouble();
     }
@@ -96,34 +104,88 @@ Source parseProbe(const QString &path, const QByteArray &json) {
     return source;
 }
 
-// Papo's size budget, resolution ladder and audio-aware correction, adapted
-// from DeepShrink (Alexander Pervushen, see LICENSE-deepshrink-MIT.txt).
-static int automaticSide(QSize size, double fps, int bps) {
-    constexpr std::pair<int, int> ladder[] = {{1080, 2500000}, {720, 1200000}, {480, 600000},
-                                              {360, 350000},   {240, 200000},  {144, 100000}};
-    const int small = qMin(size.width(), size.height());
-    const double aspect = double(qMax(size.width(), size.height())) / small;
-    const double factor = aspect * 9 / 16 * (1 + qMax(0., fps - 30) / 60);
-    for (auto [side, minimum] : ladder) {
-        if (side > small && side != 144)
-            continue;
-        if (minimum * factor * std::pow(double(small) / side, 2) <= bps)
-            return small;
-        if (minimum * factor <= bps)
-            return qMin(small, side);
-    }
-    return qMin(144, small);
+namespace {
+
+bool supportsAudio(const QString &codec, const Edit &edit) {
+    if (edit.legacy)
+        return codec == "aac";
+    if (codec == "opus" || (codec == "vorbis" && edit.format != Format::Mp4))
+        return true;
+    if (edit.format == Format::WebM)
+        return false;
+    if (codec == "aac")
+        return true;
+    return edit.preserveAudio &&
+           (edit.format == Format::Mkv || QStringList{"mp3", "ac3", "eac3", "alac"}.contains(codec));
 }
 
-bool Plan::fitAgain(qint64 measuredBytes) {
-    const double audioBytes = double(audioBps) * durationMs() / 8000;
-    if (measuredBytes <= edit.limit || audioBytes >= edit.limit)
+struct AudioAllocation {
+    int bps = 0;
+    int channels = 0;
+};
+
+AudioAllocation allocateAudio(double totalBps, bool opus, int srcChannels, int srcBps) {
+    const int baseCh = srcChannels > 0 ? qMin(srcChannels, 2) : 2;
+    int tier = opus ? 96000 : 128000;
+    const int floorBps = opus ? 24000 : 32000;
+    const int monoCut = opus ? 32000 : 48000;
+    if (opus) {
+        if (totalBps < 160000)
+            tier = 24000;
+        else if (totalBps < 350000)
+            tier = 48000;
+        else if (totalBps < 800000)
+            tier = 64000;
+    } else {
+        if (totalBps < 250000)
+            tier = 48000;
+        else if (totalBps < 500000)
+            tier = 64000;
+        else if (totalBps < 1200000)
+            tier = 96000;
+    }
+    int bps = int(qMin(double(tier), totalBps * 0.18));
+    if (srcBps > 0)
+        bps = qMin(bps, srcBps);
+    bps = qMax(floorBps, (bps / 8000) * 8000);
+    return {bps, bps <= monoCut ? 1 : baseCh};
+}
+
+double overheadBytes(double seconds, double fps, bool audio) {
+    // Packet tables and a fixed allowance for headers.
+    return 16384 + 16 * seconds * (qMax(fps, 24.) + (audio ? 47 : 0));
+}
+
+} // namespace
+
+bool Plan::fitAgain(qint64 measuredBytes, qint64 videoPacketBytes) {
+    if (measuredBytes <= edit.limit || durationMs() <= 0)
         return false;
-    const int corrected =
-        int(videoBps * 0.97 * (edit.limit - audioBytes) / (measuredBytes - audioBytes));
-    if (corrected < 60000 || corrected >= videoBps)
+    const double durS = durationMs() / 1000.0;
+    const qint64 safety = qMax<qint64>(16384, qint64(edit.limit * 0.015));
+
+    qint64 observedOther = 0;
+    qint64 observedVideo = videoPacketBytes;
+    if (observedVideo > 0 && observedVideo < measuredBytes) {
+        observedOther = measuredBytes - observedVideo;
+    } else {
+        // Fallback when packet inspection wasn't supplied: packet-aware overhead + audio.
+        const double fps = outputFps > 0 ? double(outputFps) : qMax(source.fps, 24.0);
+        const qint64 estOverhead = qint64(overheadBytes(durS, fps, audioBps > 0));
+        observedOther = qint64(double(audioBps) * durS / 8.0) + estOverhead;
+        observedVideo = qMax<qint64>(1, measuredBytes - observedOther);
+    }
+
+    const qint64 allowedVideo = edit.limit - observedOther - safety;
+    if (allowedVideo <= 0)
         return false;
-    videoBps = corrected;
+
+    const double realizedBps = (double(observedVideo) * 8.0) / durS;
+    const double drift = qMax(1.0, realizedBps / qMax(1, videoBps));
+    const double nextBps = ((double(allowedVideo) * 8.0) / durS) / drift;
+    if (nextBps < 60000 || nextBps >= videoBps)
+        return false;
+    videoBps = int(nextBps);
     return true;
 }
 
@@ -151,14 +213,17 @@ Plan planExport(const Source &source, Edit edit) {
         return plan;
     }
     const bool sound = !edit.mute && !source.audio.isEmpty();
-    const bool compatible =
-        source.video == encoder.codec && (!sound || source.audio == (web ? "opus" : "aac"));
+    const bool compatibleAudio = source.audio == (web ? "opus" : "aac");
+    const bool canCopyAudio = supportsAudio(source.audio, edit);
+    const bool compatible = source.video == encoder.codec &&
+                            (!sound || compatibleAudio || (edit.preserveAudio && canCopyAudio));
     const int small = qMin(size.width(), size.height());
-    if (edit.fps >= source.fps && source.fps > 0)
-        plan.edit.fps = 0;
-    plan.remux =
-        compatible && !plan.edit.fps && edit.crop == full && plan.durationMs() == source.durationMs &&
-        (edit.shortSide <= 0 || edit.shortSide >= small) && (!edit.limit || source.bytes <= edit.limit);
+    if (edit.fps > 0 && (source.fps <= 0 || edit.fps < source.fps))
+        plan.outputFps = edit.fps;
+    plan.remux = !edit.qualityCompression && compatible && !plan.outputFps && edit.crop == full &&
+                 plan.durationMs() == source.durationMs &&
+                 (edit.shortSide <= 0 || edit.shortSide >= small) &&
+                 (!edit.limit || source.bytes <= edit.limit);
     if (plan.remux) {
         plan.output = size;
         return plan;
@@ -167,30 +232,87 @@ Plan planExport(const Source &source, Edit edit) {
         plan.error = "HDR encoding needs tone mapping. Choose an unedited, compatible copy.";
         return plan;
     }
+
     int side = edit.shortSide;
-    plan.audioBps = sound ? 128000 : 0;
+    plan.audioChannels = sound ? (source.audioChannels > 0 ? qMin(source.audioChannels, 2) : 2) : 0;
+    plan.copyAudio = (edit.preserveAudio || (edit.qualityCompression && !edit.limit)) && sound &&
+                     canCopyAudio && plan.durationMs() == source.durationMs;
+    plan.audioBps = sound && !plan.copyAudio ? (web ? 96000 : 128000) : 0;
     if (edit.limit) {
-        const double available = edit.limit * 8000.0 * 0.98 / plan.durationMs();
-        if (sound && available < 600000)
-            plan.audioBps = available < 300000 ? 48000 : 80000;
-        if (available - plan.audioBps < 60000) {
+        const double durS = plan.durationMs() / 1000.0;
+        const double srcFps = source.fps > 0 ? source.fps : 30.0;
+        double fps = plan.outputFps ? plan.outputFps : srcFps;
+        const double rcMargin = durS < 5.0 ? 0.955 : 0.985;
+        const auto videoBudget = [&](double rate) {
+            const double usable = edit.limit * rcMargin - overheadBytes(durS, rate, sound);
+            const double total = qMax(0., usable * 8. / durS);
+            if (plan.copyAudio) {
+                // Reserve the source stream rate. Retries use the actual muxed remainder.
+                plan.audioBps = source.audioBps > 0 ? source.audioBps : 128000;
+                plan.audioChannels = source.audioChannels;
+            } else if (sound) {
+                const auto audio = allocateAudio(total, web, source.audioChannels, source.audioBps);
+                plan.audioBps = audio.bps;
+                plan.audioChannels = audio.channels;
+            }
+            return total - plan.audioBps;
+        };
+        double available = videoBudget(fps);
+        // On a tight budget protect 720p detail (or the requested dimensions) before
+        // spending bits on high frame rates. Apply even if sampling is unavailable.
+        const auto detail = scaledDimensions(size, side < 0 ? 720 : side);
+        if (edit.fps < 0 && !source.vfr && srcFps >= 47.9 &&
+            available < comfortableBps(detail, fps, encoder.codec)) {
+            fps = plan.outputFps = srcFps / std::ceil(srcFps / 30.1);
+            available = videoBudget(fps);
+        }
+        if (available < 60000) {
             plan.error = "Increase the size limit, shorten the clip or remove audio.";
             return plan;
         }
-        plan.videoBps = int(qMin(available - plan.audioBps, 100000000.));
+        plan.videoBps = int(qMin(available, 100000000.0));
         if (side == -1)
-            side = automaticSide(size, plan.edit.fps ? plan.edit.fps : source.fps, plan.videoBps);
+            side = priorShortSide(size, fps, plan.videoBps, encoder.codec);
+        // Avoid trial encodes for clearly generous budgets or fully manual jobs.
+        plan.useQualityPass = (side == 0 || side >= small) && !plan.outputFps &&
+                              plan.videoBps >= 1.5 * comfortableBps(size, fps, encoder.codec);
+        plan.sample =
+            edit.priority != Priority::Speed && !plan.useQualityPass &&
+            (edit.shortSide == -1 || (edit.fps == -1 && srcFps > 35) || !edit.autoHevc.name.isEmpty());
     }
-    const double scale = side > 0 ? qMin(1., double(side) / small) : 1.;
-    const auto even = [scale](int pixels) {
-        return qBound(2, qRound(pixels * scale / 2) * 2, pixels & ~1);
-    };
-    plan.output = {even(size.width()), even(size.height())};
+    plan.output = scaledDimensions(size, side);
     return plan;
 }
 
 static QString dimensions(QSize size) {
     return QString("%1:%2").arg(size.width()).arg(size.height());
+}
+
+QString cadenceFilter(const Plan &plan, double fps) {
+    if (!fps)
+        return {};
+    // Round timestamp jitter to source frame boundaries before taking every nth
+    // frame. Otherwise rounding around a half-frame can pick two adjacent frames.
+    const auto rate = QString("fps=%1").arg(fps, 0, 'g', 12);
+    if (plan.edit.fps < 0 && !plan.source.vfr && plan.source.fps > 0)
+        return QString("settb=1/%1,").arg(plan.source.fps, 0, 'g', 12) + rate;
+    return rate;
+}
+
+QStringList frameFilters(const Plan &p, QSize output) {
+    const auto &e = p.edit;
+    QStringList filters;
+    if (p.source.anamorphic)
+        filters << "scale=" + dimensions(p.source.size);
+    if (e.crop.size() != p.source.size)
+        filters << QString("crop=%1:%2:%3:exact=1")
+                       .arg(dimensions(e.crop.size()))
+                       .arg(e.crop.x())
+                       .arg(e.crop.y());
+    if (output != e.crop.size())
+        filters << "scale=" + dimensions(output) + ":flags=lanczos";
+    filters << "setsar=1";
+    return filters;
 }
 
 QStringList encodeArguments(const Plan &p, Pass pass, const QString &output) {
@@ -216,28 +338,26 @@ QStringList encodeArguments(const Plan &p, Pass pass, const QString &output) {
         args << "-c" << "copy";
     } else {
         QStringList filters;
-        if (e.fps)
-            filters << QString("fps=%1").arg(e.fps);
-        if (p.source.anamorphic)
-            filters << "scale=" + dimensions(p.source.size);
-        if (e.crop.size() != p.source.size)
-            filters << QString("crop=%1:%2:%3:exact=1")
-                           .arg(dimensions(e.crop.size()))
-                           .arg(e.crop.x())
-                           .arg(e.crop.y());
-        if (p.output != e.crop.size())
-            filters << "scale=" + dimensions(p.output);
-        filters << "setsar=1";
+        if (p.outputFps)
+            filters << cadenceFilter(p, p.outputFps);
+        filters += frameFilters(p, p.output);
         e.encoder.prepareFrames(filters);
         args << "-vf" << filters.join(',');
-        args += e.encoder.videoOptions(pass == Pass::Quality ? 0 : p.videoBps);
-        if (pass == Pass::Analysis || pass == Pass::Final)
-            args << "-pass" << (pass == Pass::Analysis ? "1" : "2") << "-passlogfile" << "analysis";
+        if (e.qualityCompression && !p.outputFps)
+            args << "-fps_mode" << "passthrough";
+        else if (p.source.vfr && !p.outputFps)
+            args << "-fps_mode" << "vfr";
+        args +=
+            e.encoder.videoOptions(pass == Pass::Quality ? 0 : p.videoBps, pass, e.format, e.priority);
         if (pass == Pass::Analysis)
             return args << "-an" << "-f" << "null" << "-";
-        if (p.audioBps)
-            args << "-c:a" << (web ? "libopus" : "aac") << "-ac" << "2"
-                 << "-b:a" << QString::number(p.audioBps);
+        if (p.copyAudio)
+            args << "-c:a" << "copy";
+        else if (p.audioBps)
+            args << "-c:a" << (web ? "libopus" : "aac") << "-ac"
+                 << QString::number(qMax(1, p.audioChannels)) << "-ar"
+                 << (p.audioBps <= 32000 && !web ? "24000" : "48000") << "-b:a"
+                 << QString::number(p.audioBps);
     }
     if (e.format == Format::Mp4)
         args << "-movflags" << "+faststart";

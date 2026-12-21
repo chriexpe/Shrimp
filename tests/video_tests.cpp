@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "appearance.h"
+#include "auto_plan.h"
 #include "editor.h"
 #include "encoder_cache.h"
+#include "preferences.h"
 #include "quick.h"
 #include <QAbstractItemView>
 #include <QCryptographicHash>
@@ -76,27 +78,211 @@ private slots:
 
     void init() {
         QSettings(QSettings::IniFormat, QSettings::UserScope, "shrimp", "presets").clear();
+        QSettings(QSettings::IniFormat, QSettings::UserScope, "shrimp", "preferences").clear();
         edit = {};
         edit.crop = QRect(QPoint(), source.size);
         edit.endMs = source.durationMs;
     }
 
-    void budget() {
-        Source longClip = source;
-        longClip.durationMs = edit.endMs = 60000;
-        longClip.size = QSize(1080, 1920);
-        edit.crop = QRect(QPoint(), longClip.size);
-        longClip.bytes = 50000000;
-        edit.limit = 8000000;
-        auto plan = planExport(longClip, edit);
-        QCOMPARE(plan.videoBps, 917333);
-        QCOMPARE(plan.output, QSize(480, 854));
-        QVERIFY(plan.fitAgain(9500000));
-        QVERIFY(plan.videoBps < 750000);
+    void packetBudget() {
+        QCOMPARE(source.audioChannels, 1);
+        Source clip = source;
+        clip.durationMs = edit.endMs = 20000;
+        clip.audioBps = 128000;
+        clip.bytes = 50000000;
+        edit.limit = 2000000;
+        auto plan = planExport(clip, edit);
+        QVERIFY(plan.error.isEmpty());
+        QCOMPARE(plan.audioChannels, 1);
+        QCOMPARE(plan.audioBps, 96000);
+        const auto reserve = 16384 + 16 * 20 * (30 + 47);
+        QCOMPARE(plan.videoBps, int((edit.limit * .985 - reserve) * 8 / 20) - plan.audioBps);
+        QVERIFY(!plan.fitAgain(edit.limit, 1800000));
+        auto largerAudio = plan;
+        QVERIFY(plan.fitAgain(2100000, 1900000));
+        QVERIFY(largerAudio.fitAgain(2100000, 1700000));
+        QVERIFY(largerAudio.videoBps < plan.videoBps);
         edit.limit = 100000;
-        QVERIFY(!planExport(longClip, edit).error.isEmpty());
-        edit.startMs = 59999;
-        QVERIFY(!planExport(longClip, edit).error.isEmpty());
+        QVERIFY(!planExport(clip, edit).error.isEmpty());
+        edit.startMs = edit.endMs - 1;
+        QVERIFY(!planExport(clip, edit).error.isEmpty());
+    }
+
+    void autoControls() {
+        auto clip = source;
+        clip.bytes = 10000000;
+        clip.size = QSize(854, 480);
+        clip.fps = 60;
+        edit.crop = QRect({}, clip.size);
+        edit.limit = 250000;
+        edit.shortSide = 0;
+        edit.fps = 0;
+        const auto fixed = planExport(clip, edit);
+        QCOMPARE(fixed.output, clip.size);
+        QVERIFY(!fixed.sample);
+        QCOMPARE(fixed.outputFps, 0.);
+        edit.fps = -1;
+        QVERIFY(planExport(clip, edit).sample);
+        edit.shortSide = -1;
+        edit.limit = 5000000;
+        const auto generous = planExport(clip, edit);
+        QVERIFY(!generous.sample && generous.useQualityPass);
+        edit.limit = 0;
+        QVERIFY(planExport(clip, edit).remux);
+
+        const Encoder av1{"av1", "libsvtav1", {}, {Format::Mp4}};
+        const auto options = av1.videoOptions(900000, Pass::Bitrate, Format::Mp4);
+        QVERIFY(options.contains("-crf") && options.join(' ').contains("mbr="));
+        QVERIFY(!options.contains("-maxrate") && !options.contains("-b:v"));
+        const Encoder hevc{"hevc", "libx265", {}, {Format::Mp4}};
+        const auto first = hevc.videoOptions(520000, Pass::Analysis, Format::Mp4);
+        const auto retry = hevc.videoOptions(480000, Pass::Final, Format::Mp4);
+        QVERIFY(first.join(' ').contains("pass=1") && retry.join(' ').contains("pass=2"));
+        QVERIFY(first.contains("yuv420p10le") && retry.contains("yuv420p10le"));
+        QVERIFY(retry.contains("hvc1"));
+    }
+
+    void tightHighFpsBudget() {
+        auto clip = source;
+        clip.durationMs = edit.endMs = 53517;
+        clip.bytes = 273000000;
+        clip.size = QSize(2560, 1440);
+        clip.audio = "opus";
+        clip.audioChannels = 2;
+        clip.audioBps = 120159;
+        edit.crop = QRect({}, clip.size);
+        edit.limit = 8000000;
+        edit.encoder = {"av1", "av1_vaapi", "/dev/dri/renderD128", {Format::Mp4}};
+        clip.fps = 60;
+        auto plan = planExport(clip, edit);
+        QCOMPARE(plan.outputFps, 30.);
+        QCOMPARE(plan.edit.fps, -1);
+        QCOMPARE(cadenceFilter(plan, plan.outputFps), "settb=1/60,fps=30");
+        edit.fps = 0;
+        QCOMPARE(planExport(clip, edit).outputFps, 0.);
+        edit.fps = 24;
+        QCOMPARE(planExport(clip, edit).outputFps, 24.);
+        edit.fps = -1;
+        clip.vfr = true;
+        QCOMPARE(planExport(clip, edit).outputFps, 0.);
+        clip.vfr = false;
+        edit.encoder = {"h264", "libx264", {}, {Format::Mp4}};
+        for (const double fps : {48., 50., 60000. / 1001., 60., 120.}) {
+            clip.fps = fps;
+            const auto reduced = planExport(clip, edit);
+            QCOMPARE(reduced.outputFps, fps / (fps == 120 ? 4 : 2));
+        }
+        clip.fps = 30;
+        QCOMPARE(planExport(clip, edit).outputFps, 0.);
+        clip.fps = 60;
+        edit.limit = 100000000;
+        QCOMPARE(planExport(clip, edit).outputFps, 0.);
+    }
+
+    void unlimitedAuto() {
+        const Encoder h264{"h264", "libx264", {}, {Format::Mp4}};
+        const Encoder av1{"av1", "libsvtav1", {}, {Format::Mp4}};
+        Preset preset;
+        preset.limited = false;
+        preset.codec = "auto";
+        auto plan = quickPlan(source, {h264}, preset);
+        QVERIFY(!plan.remux && !plan.sample && !plan.videoBps);
+        QVERIFY(plan.edit.onlyIfSmaller && plan.copyAudio);
+        QCOMPARE(plan.output, source.size);
+        QCOMPARE(plan.outputFps, 0.);
+        QVERIFY(quickDestination(plan).endsWith("-compressed.mp4"));
+        auto clip = source;
+        clip.audio = "opus";
+        const auto efficient = quickPlan(clip, {h264, av1}, preset);
+        QCOMPARE(efficient.edit.encoder.codec, "av1");
+        QVERIFY(efficient.copyAudio);
+        const auto args = encodeArguments(efficient, Pass::Quality, "output.mp4");
+        QVERIFY(args.contains("passthrough") && args.contains("copy"));
+        preset.codec = "h264";
+        QVERIFY(quickPlan(source, {h264}, preset).remux);
+
+        // Simulate an already smaller input. Never publish a larger quick copy.
+        plan.source.bytes = 1;
+        Export job;
+        QSignalSpy done(&job, &Export::finished);
+        const auto output = dir.filePath("oversized.mp4");
+        job.start(plan, output);
+        QVERIFY(done.wait(15000));
+        QVERIFY(!done[0][1].toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(output));
+    }
+
+    void sampling() {
+        const auto path = dir.filePath("slides.mp4");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i",
+                                              "testsrc2=size=854x480:rate=1,fps=60000/1001", "-t", "4",
+                                              "-c:v", "libx264", path}),
+                 0);
+        auto clip = probe(path);
+        clip.bytes = 2000000;
+        edit.limit = 160000;
+        edit.endMs = clip.durationMs;
+        edit.crop = QRect({}, clip.size);
+        edit.shortSide = 0;
+        auto plan = planExport(clip, edit);
+        QVERIFY(plan.sample);
+        const std::atomic_bool active{false};
+        refineAutoPlan(plan, dir.path(), active);
+        QCOMPARE(plan.output, QSize(854, 480));
+        QVERIFY(qAbs(plan.outputFps - 30000. / 1001) < .001);
+        edit.shortSide = -1;
+        edit.fps = 24;
+        plan = planExport(clip, edit);
+        refineAutoPlan(plan, dir.path(), active);
+        QCOMPARE(plan.outputFps, 24.);
+        const auto packets = measureVideoPacketBytes(path, active);
+        QVERIFY(packets > 0 && packets < QFileInfo(path).size());
+    }
+
+    void cancelSampling() {
+        edit.limit = 150000;
+        Export job;
+        QSignalSpy done(&job, &Export::finished);
+        QSignalSpy steps(&job, &Export::progress);
+        const auto path = dir.filePath("stopped.mp4");
+        job.start(planExport(source, edit), path);
+        QCOMPARE(steps.first()[1].toString(), "Sampling");
+        QTimer::singleShot(10, &job, &Export::cancel);
+        QVERIFY(done.wait(3000));
+        QCOMPARE(done.count(), 1);
+        QVERIFY(done[0][0].toString().isEmpty() && done[0][1].toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(path) && !job.running());
+        QVERIFY(QDir(dir.path()).entryList({".shrimp-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    }
+
+    void measuredRetry() {
+        edit.shortSide = 0;
+        edit.fps = 0;
+        edit.limit = 250000;
+        auto plan = planExport(source, edit);
+        // Force a first-pass estimate that cannot fit so the exported file drives the retry.
+        plan.videoBps = 1200000;
+        const auto path = dir.filePath("retry.mp4");
+        Export job;
+        QSignalSpy done(&job, &Export::finished);
+        QSignalSpy steps(&job, &Export::progress);
+        job.start(plan, path);
+        QVERIFY(done.wait(15000));
+        QVERIFY2(done[0][1].toString().isEmpty(), qPrintable(done[0][1].toString()));
+        int analyses = 0;
+        bool checked = false;
+        for (const auto &step : steps) {
+            const auto phase = step[1].toString();
+            if (phase == "Checking size")
+                checked = true;
+            if (phase.startsWith("Analyzing") && checked)
+                ++analyses;
+        }
+        QVERIFY(checked);
+        QCOMPARE(analyses, 0);
+        const auto result = probe(path);
+        QVERIFY(result.bytes > 0 && result.bytes <= edit.limit);
+        QCOMPARE(result.audioChannels, 1);
     }
 
     void exports_data() {
@@ -308,6 +494,116 @@ private slots:
         }
     }
 
+    void compressionPolicies() {
+        const Encoder h264{"h264", "libx264", {}, {Format::Mp4, Format::Mkv}};
+        const Encoder hevc{"hevc", "libx265", {}, {Format::Mp4, Format::Mkv}};
+        const Encoder vp9{"vp9", "libvpx-vp9", {}, {Format::WebM, Format::Mkv}};
+        const Encoder av1{"av1", "libsvtav1", {}, {Format::Mp4, Format::WebM, Format::Mkv}};
+        const Encoder gpu{"av1", "av1_vaapi", "gpu", av1.formats};
+        const Encoder vvc{"vvc", "libvvenc", {}, {Format::Mkv}};
+        const QList<Encoder> all{h264, vp9, hevc, av1, gpu, vvc};
+        QCOMPARE(bestQualityCodec(all, Format::Mkv), "vvc");
+        QCOMPARE(bestQualityCodec(all, Format::Mp4), "av1");
+        QCOMPARE(bestQualityCodec({vp9, h264, hevc}, Format::Mkv), "hevc");
+        QCOMPARE(bestQualityCodec({h264, vp9}, Format::WebM), "vp9");
+        QCOMPARE(bestQualityCodec({h264}, Format::Mp4), "h264");
+        QVERIFY(bestQualityCodec({h264}, Format::WebM).isEmpty());
+
+        QSettings prefs(QSettings::IniFormat, QSettings::UserScope, "shrimp", "preferences");
+        auto clip = source;
+        clip.bytes = 100000000;
+        clip.durationMs = 120000;
+        clip.size = {1920, 1080};
+        clip.fps = 60;
+        clip.audioBps = 160000;
+        const auto standard = quickPlan(clip, all, compressionPreset("8"));
+        QCOMPARE(standard.edit.encoder.name, "libx264");
+        QCOMPARE(standard.edit.autoHevc.name, "libx265");
+        prefs.setValue("codec", "best");
+        prefs.setValue("audio", "preserve");
+        for (const auto *target : {"8", "16", "25", "auto"}) {
+            const auto plan = quickPlan(clip, all, compressionPreset(target));
+            QVERIFY(plan.error.isEmpty());
+            QCOMPARE(plan.edit.encoder.name, "av1_vaapi");
+            QVERIFY(plan.edit.autoHevc.name.isEmpty());
+            QVERIFY(plan.copyAudio);
+            QCOMPARE(plan.edit.limit, QString(target).toInt() * 1000000);
+            if (plan.edit.limit) {
+                QCOMPARE(plan.audioBps, clip.audioBps);
+                QCOMPARE(plan.edit.cpuFallback.name, "libsvtav1");
+            } else {
+                QVERIFY(plan.edit.onlyIfSmaller && plan.edit.qualityCompression);
+                QCOMPARE(plan.outputFps, 0);
+                QCOMPARE(plan.output, clip.size);
+            }
+        }
+        prefs.setValue("priority", "quality");
+        auto plan = quickPlan(clip, all, compressionPreset("8"));
+        QCOMPARE(plan.edit.encoder.name, "libsvtav1");
+        auto args = encodeArguments(plan, Pass::Bitrate, "test.mp4");
+        QCOMPARE(args.at(args.indexOf("-preset") + 1), "6");
+        prefs.setValue("encoder", "gpu");
+        QCOMPARE(quickPlan(clip, all, compressionPreset("auto")).edit.encoder.name, "av1_vaapi");
+        prefs.setValue("priority", "speed");
+        prefs.setValue("format", "webm");
+        prefs.setValue("codec", "legacy");
+        clip.audio = "opus";
+        plan = quickPlan(clip, all, compressionPreset("8"));
+        QCOMPARE(plan.edit.format, Format::Mp4);
+        QCOMPARE(plan.edit.encoder.name, "libx264");
+        QVERIFY(!plan.copyAudio && !plan.sample && plan.edit.autoHevc.name.isEmpty());
+        args = encodeArguments(plan, Pass::Final, "test.mp4");
+        QVERIFY(args.contains("aac") && args.contains("veryfast"));
+        prefs.setValue("codec", "av1");
+        QVERIFY(!quickPlan(clip, {vp9}, compressionPreset("8")).error.isEmpty());
+        QCOMPARE(quickPlan(clip, {vp9, av1}, compressionPreset("8")).edit.encoder.name, "libsvtav1");
+    }
+
+    void compressionPreferences() {
+        QSettings last(QSettings::IniFormat, QSettings::UserScope, "shrimp", "presets");
+        last.setValue("codec", "vp9");
+        last.setValue("format", "webm");
+        last.setValue("Frame rate", 15);
+        Editor window(source);
+        window.show();
+        auto *gear = window.findChild<QPushButton *>("preferences");
+        QVERIFY(gear);
+        QTRY_VERIFY_WITH_TIMEOUT(gear->isEnabled(), 15000);
+        QTimer::singleShot(50, this, [&] {
+            auto *dialog = QApplication::activeModalWidget();
+            QVERIFY(dialog);
+            QTimer::singleShot(3000, dialog, &QWidget::close);
+            auto *format = dialog->findChild<QComboBox *>("format");
+            auto *codec = dialog->findChild<QComboBox *>("codec");
+            QVERIFY(format && codec);
+            QCOMPARE(format->currentText(), "MP4");
+            QCOMPARE(codec->currentText(), "Auto");
+            format->setCurrentText("WebM");
+            QCOMPARE(codec->findText("H.264"), -1);
+            codec->setCurrentText("Legacy");
+            QCOMPARE(format->currentText(), "MP4");
+            QVERIFY(!format->isEnabled());
+            codec->setCurrentText("Best Quality");
+            QVERIFY(format->isEnabled());
+            dialog->findChild<QComboBox *>("priority")->setCurrentText("Quality");
+            dialog->findChild<QComboBox *>("fps")->setCurrentText("Up to 30 fps");
+            dialog->findChild<QComboBox *>("audio")->setCurrentText("Remove");
+            if (qEnvironmentVariableIsSet("SHRIMP_PREFERENCES_SCREENSHOT"))
+                dialog->grab().save(qEnvironmentVariable("SHRIMP_PREFERENCES_SCREENSHOT"));
+            dialog->findChild<QPushButton *>("export")->click();
+        });
+        gear->click();
+        const auto prefs = compressionPreset("auto");
+        QCOMPARE(prefs.codec, "best");
+        QCOMPARE(prefs.priority, Priority::Quality);
+        QCOMPARE(prefs.fps, 30);
+        QVERIFY(!prefs.limited && !prefs.gpu && prefs.mute);
+        QCOMPARE(window.findChild<QComboBox *>("Format")->currentText(), "WebM");
+        QCOMPARE(readPreset().codec, "vp9");
+        QCOMPARE(readPreset().fps, 15);
+        QVERIFY(!readPreset().mute);
+    }
+
     void quickActions() {
         QList<Encoder> encoders{
             {"h264", "libx264", {}, {Format::Mp4, Format::Mkv}},
@@ -318,8 +614,14 @@ private slots:
             {"av1", "av1_vaapi", "/dev/dri/renderD128", {Format::Mp4, Format::WebM, Format::Mkv}},
             {"vp9", "libvpx-vp9", {}, {Format::WebM, Format::Mkv}}};
         Preset preset;
-        preset.codec = "h264";
+        preset.codec = "auto";
         preset.gpu = true;
+        preset.megabytes = 0.2;
+        const auto automatic = quickPlan(source, encoders, preset);
+        QCOMPARE(automatic.edit.encoder.name, "h264_vaapi");
+        QCOMPARE(automatic.edit.autoHevc.name, "libx265");
+        QCOMPARE(automatic.edit.cpuFallback.name, "libx264");
+        preset.codec = "h264";
         for (auto size : {8, 16, 25}) {
             preset.megabytes = size;
             auto plan = quickPlan(source, encoders, preset);
@@ -487,6 +789,8 @@ private slots:
         const auto output = destination->text();
         QTest::mouseClick(button, Qt::LeftButton);
         QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(output), 10000);
+        QCOMPARE(readPreset().codec, "auto");
+        QCOMPARE(readPreset().fps, -1);
         const auto copy = probe(output);
         QCOMPARE(copy.size, source.size);
         QCOMPARE(copy.durationMs, source.durationMs);

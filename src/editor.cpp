@@ -2,6 +2,8 @@
 
 #include "editor.h"
 #include "desktop_export.h"
+#include "preferences.h"
+#include "presets.h"
 #include <QAction>
 #include <QButtonGroup>
 #include <QDesktopServices>
@@ -311,7 +313,7 @@ void Editor::makeSettings(QVBoxLayout *layout) {
     auto *presets = Appearance::segments(size);
     limited->setObjectName("limit");
     limited->setAccessibleName("Limit file size");
-    limited->setToolTip("Switch off for constant quality without a size limit.");
+    limited->setToolTip("Switch off and choose Auto codec to compress without a size target.");
     limited->setChecked(true);
     amount->setObjectName("megabytes");
     amount->setAccessibleName("Maximum size in megabytes");
@@ -342,8 +344,9 @@ void Editor::makeSettings(QVBoxLayout *layout) {
     auto *output = row(settings, "Convert to");
     format->addItems({"MP4", "WebM", "MKV"});
     format->setToolTip("MP4 and MKV use AAC audio. WebM uses Opus.");
-    codec->setToolTip("CPU uses software. GPU uses a hardware encoder. Compatible streams can be "
-                      "copied. Press Ctrl+R to rescan encoders.");
+    codec->setToolTip(
+        "Auto can switch to H.265 for tight limits. With the size limit off, Auto compresses "
+        "at constant quality and prefers AV1. Press Ctrl+R to rescan encoders.");
     codec->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     codec->setMinimumWidth(134);
     resolution->addItem("Auto size", -1);
@@ -351,7 +354,10 @@ void Editor::makeSettings(QVBoxLayout *layout) {
     for (int side : {1080, 720, 480, 360})
         resolution->addItem(QString("Up to %1p").arg(side), side);
     resolution->setToolTip("Caps the shorter side, including for vertical video.");
+    fps->addItem("Auto fps", -1);
     fps->addItem("Original fps", 0);
+    fps->setToolTip("Auto reduces high frame rates first under tight size limits. "
+                    "Original fps keeps every frame.");
     for (int rate : {60, 30, 24, 15})
         fps->addItem(QString("Up to %1 fps").arg(rate), rate);
     connect(format, &QComboBox::currentIndexChanged, this, [this] {
@@ -382,6 +388,16 @@ void Editor::makeOutput(QVBoxLayout *layout) {
     layout->addLayout(header);
     header->addWidget(label("Edit video", "heading"));
     header->addWidget(destination, 1);
+    preferencesButton->setObjectName("preferences");
+    preferencesButton->setAccessibleName("Compression preferences");
+    preferencesButton->setToolTip("Dolphin compression preferences (Ctrl+,)");
+    preferencesButton->setFixedSize(32, 32);
+    preferencesButton->setIcon(QIcon::fromTheme("settings-configure"));
+    if (preferencesButton->icon().isNull())
+        preferencesButton->setText(QStringLiteral("⚙"));
+    preferencesButton->setShortcut(QKeySequence("Ctrl+,"));
+    header->addWidget(preferencesButton);
+    connect(preferencesButton, &QPushButton::clicked, this, [this] { showPreferences(this, encoders); });
     auto *pick = destination->addAction(Appearance::folder(), QLineEdit::TrailingPosition);
     pick->setText("Save to…");
     pick->setToolTip("Choose the output file");
@@ -422,12 +438,15 @@ void Editor::updatePlan() {
     edit.endMs = qRound(to->value() * 1000);
     edit.limit = limited->isChecked() ? qRound64(amount->value() * 1000000) : 0;
     edit.format = Format(format->currentIndex());
-    if (!checking && codec->currentIndex() >= 0)
-        edit.encoder = encoders.at(codec->currentData().toInt());
+    const bool ready = !checking && codec->currentIndex() >= 0;
+    const auto index = codec->currentData().toInt();
+    if (ready && index >= 0)
+        edit.encoder = encoders.at(index);
     edit.shortSide = resolution->currentData().toInt();
     edit.fps = fps->currentData().toInt();
     edit.mute = mute->isChecked();
-    plan = planExport(source, edit);
+    plan = ready && index < 0 ? autoCodecPlan(source, edit, encoders, !edit.limit)
+                              : planExport(source, edit);
     if (checking)
         plan.error = "Checking available encoders…";
     else if (codec->currentIndex() < 0)
@@ -447,14 +466,17 @@ void Editor::updatePlan() {
                                             : "Re-encode");
     setState(method, "mode", !plan.error.isEmpty() ? "idle" : plan.remux ? "copy" : "encode");
     const auto target = edit.limit ? QString("≤ %1 MB").arg(QLocale().toString(amount->value(), 'g', 7))
-                                   : "Constant quality";
-    summary->setText(plan.error.isEmpty() ? QString("%1  ·  %2 × %3  ·  %4  ·  %5")
-                                                .arg(extension(edit.format).toUpper())
-                                                .arg(plan.output.width())
-                                                .arg(plan.output.height())
-                                                .arg(Timeline::clockText(plan.durationMs()), target)
-                     : checking           ? "Preparing export"
-                                          : "Adjust export settings");
+                        : plan.edit.qualityCompression ? "Auto quality"
+                                                       : "Constant quality";
+    summary->setText(plan.error.isEmpty()
+                         ? QString("%1  ·  %2 × %3  ·  %4  ·  %5")
+                               .arg(extension(edit.format).toUpper())
+                               .arg((plan.sample && edit.shortSide < 0 ? "≈" : QString()) +
+                                    QString::number(plan.output.width()))
+                               .arg(plan.output.height())
+                               .arg(Timeline::clockText(plan.durationMs()), target)
+                     : checking ? "Preparing export"
+                                : "Adjust export settings");
     QString error = plan.error;
     if (error.isEmpty() &&
         (!QDir::isAbsolutePath(destination->text()) ||
