@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
     app.setApplicationName("shrimp");
     app.setDesktopFileName("shrimp");
     app.setApplicationDisplayName("Shrimp");
-    app.setWindowIcon(QIcon::fromTheme("video-x-generic"));
+    app.setWindowIcon(QIcon::fromTheme("shrimp", QIcon(":/assets/shrimp.svg")));
 
     const auto args = app.arguments();
     const bool last = args.size() == 3 && args[1] == "--last";

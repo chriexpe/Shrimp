@@ -8,13 +8,13 @@ X-KDE-Protocols=file
 X-KDE-MaxNumberOfUrls=1
 X-KDE-Priority=TopLevel
 X-KDE-Submenu=Shrimp
-Icon=video-x-generic
+Icon=shrimp
 Actions=shrimp;shrimp-last;shrimp-quick-convert;_SEPARATOR_;shrimp-auto;shrimp-size08;shrimp-size16;shrimp-size25;
 
 [Desktop Action shrimp]
 Name=Compress or Edit Video…
 Name[pt_BR]=Comprimir ou editar vídeo…
-Icon=video-x-generic
+Icon=shrimp
 Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" %f
 
 [Desktop Action shrimp-last]

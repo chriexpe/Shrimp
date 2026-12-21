@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <title>Shrimp</title>
+  <defs>
+    <linearGradient id="shell" gradientUnits="userSpaceOnUse" x1="3" y1="2" x2="12" y2="14">
+      <stop stop-color="#ffb254"/>
+      <stop offset=".5" stop-color="#ff6c43"/>
+      <stop offset="1" stop-color="#ed3152"/>
+    </linearGradient>
+  </defs>
+  <!-- A single row of larger perforations for the menu sizes. -->
+  <path fill="url(#shell)" fill-rule="evenodd" d="M9 3Q15.5 3.8 15.5 9.5Q15.5 11.7 14 13L11 10.4Q12.8 7.5 9 7Z
+    M11.9 4.65L13.3 5.65L12.6 6.6L11.2 5.6Z
+    M13.5 7.5L14.7 7.35L14.9 9L13.7 9.15Z
+    M13.55 10L14.7 10.45L14 11.95L12.95 11.35Z"/>
+  <path fill="#ae243d" d="M11 7.5L14.3 5.8L11.5 8ZM11.4 9.1L15.5 9.65L11.4 9.8Z"/>
+  <path fill="#cf2549" d="M9.5 13L6 13.5L7.4 12L8 10Z"/>
+  <path fill="url(#shell)" fill-rule="evenodd" d="M5.5 11.2Q8 11 9.5 12Q10.3 12.6 11.4 11.5L13 14Q8.6 16.8 5.5 11.2Z
+    M9.8 13.4L11.45 12.95L11.8 14.05L10.1 14.5Z"/>
+  <path d="M4.4 3.8Q3 .7 .7 1.8M4.4 3.8Q2 2.5 .8 3.5" fill="none" stroke="#ff8b43" stroke-width=".85" stroke-linecap="round"/>
+  <path d="M5 6.9Q5 8 6 8M7 7Q7 8.2 8 8.2" fill="none" stroke="#ff8046" stroke-width="1" stroke-linecap="round"/>
+  <path fill="#bf2c44" d="M1 5.4Q6 .9 10.6 3Q14 5.5 10.4 7.6Q5 8.3 1 5.4Z"/>
+  <path fill="url(#shell)" d="M.6 5.4Q6 .9 10.4 3Q13.3 5.5 9.7 7.2Q4.7 7.9 .6 5.4Z"/>
+  <circle cx="5" cy="5" r="1.16" fill="#2a1d35"/>
+  <circle cx="5.4" cy="4.6" r=".32" fill="white"/>
+  <ellipse cx="6.9" cy="6" rx=".76" ry=".45" fill="#ed3655"/>
+</svg>

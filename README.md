@@ -1,3 +1,5 @@
+<img src="assets/shrimp.svg" align="right" width="96" alt="">
+
 # Shrimp
 
 Compress, crop, trim and convert videos directly from KDE Dolphin. Shrimp uses Qt 6 and FFmpeg to process files locally.

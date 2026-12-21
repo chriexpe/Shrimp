@@ -4,10 +4,21 @@
 #include <KFileItemListProperties>
 #include <QApplication>
 #include <QMenu>
+#include <QStandardPaths>
 
 static bool containsAction(QMenu &menu) {
     for (const auto action : menu.actions()) {
         if (action->text() == "Shrimp" && action->menu()) {
+            if (action->menu()->isEmpty())
+                return false;
+            for (const auto item : {action, action->menu()->actions().first()}) {
+                const auto icon = item->icon();
+                if (icon.name() != "shrimp" || icon.pixmap(16).isNull() || icon.pixmap(22).isNull() ||
+                    icon.pixmap(64).isNull()) {
+                    qCritical() << "Missing Shrimp icon for" << item->text() << icon.name();
+                    return false;
+                }
+            }
             QStringList names;
             for (const auto item : action->menu()->actions())
                 names << (item->isSeparator() ? "-" : item->text().remove('&'));
@@ -39,6 +50,10 @@ int main(int argc, char **argv) {
     qputenv("LANGUAGE", "en");
     QLocale::setDefault(QLocale::English);
     QApplication app(argc, argv);
+    // The offscreen platform has no system icon search path.
+    QIcon::setThemeSearchPaths(QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, "icons",
+                                                         QStandardPaths::LocateDirectory));
+    QIcon::setThemeName("hicolor");
     KFileItem movie(QUrl::fromLocalFile("/tmp/test.mp4"), "video/mp4", S_IFREG);
     KFileItem web(QUrl::fromLocalFile("/tmp/test.webm"), "video/webm", S_IFREG);
     KFileItem text(QUrl::fromLocalFile("/tmp/test.txt"), "text/plain", S_IFREG);
