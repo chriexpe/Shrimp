@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "editor.h"
 #include "desktop_export.h"
 #include <QAction>
 #include <QButtonGroup>
 #include <QDesktopServices>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QListView>
 #include <QShortcut>
 #include <QStyle>
@@ -83,6 +86,11 @@ static QString fileSize(qint64 bytes) {
 
 Editor::Editor(const Source &video) : source(video), destination(new DestinationField) {
     setWindowTitle("Shrimp — " + QFileInfo(source.path).fileName());
+    const auto fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    for (auto *label : {position, summary})
+        label->setFont(fixed);
+    for (auto *field : {from, to, amount})
+        field->setFont(fixed);
     Appearance::apply(this);
     resize(640, 710);
     auto *layout = new QVBoxLayout(this);

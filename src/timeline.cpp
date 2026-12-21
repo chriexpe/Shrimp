@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "timeline.h"
 #include "appearance.h"
 #include "plan.h"
+#include <QFontDatabase>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -152,7 +155,7 @@ void Timeline::paintEvent(QPaintEvent *) {
     const int x = pixel(value());
     p.setPen(QPen(QColor(Appearance::colors().accent), hasFocus() ? 3 : 2));
     p.drawLine(x, strip.top() - 10, x, strip.bottom() + 10);
-    QFont font("JetBrains Mono");
+    auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(11);
     p.setFont(font);
     const auto stamp = clockText(value());

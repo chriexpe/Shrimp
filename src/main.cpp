@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "editor.h"
 #include "quick.h"
 #include <QApplication>

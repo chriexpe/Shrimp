@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "desktop_export.h"
 #include <KJob>
 #include <KUiServerV2JobTracker>

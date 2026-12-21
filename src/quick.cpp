@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "quick.h"
 #include "appearance.h"
 #include "desktop_export.h"

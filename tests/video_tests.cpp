@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "appearance.h"
 #include "editor.h"
 #include "encoder_cache.h"
 #include "quick.h"
 #include <QAbstractItemView>
 #include <QCryptographicHash>
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -241,6 +244,14 @@ private slots:
         const auto image = window.grab().toImage();
         QCOMPARE(image.pixelColor(4, 4), QColor(c.pill));
         QCOMPARE(window.findChild<QLabel *>("heading")->font().pixelSize(), Papo::title);
+        QCOMPARE(window.findChild<QLabel *>("heading")->font().family(), QApplication::font().family());
+        const auto fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+        QCOMPARE(window.findChild<QLabel *>("timer")->font().family(), fixed);
+        QCOMPARE(window.findChild<QLabel *>("summary")->font().family(), fixed);
+        for (auto *field : window.findChildren<QDoubleSpinBox *>()) {
+            QCOMPARE(field->font().family(), fixed);
+            QCOMPARE(field->findChild<QLineEdit *>()->font().family(), fixed);
+        }
         QCOMPARE(window.findChild<QLabel *>("summary")->font().pixelSize(), Papo::caption);
         QCOMPARE(window.findChild<QPushButton *>("export")->height(), 30);
         auto *field = window.findChild<QLineEdit *>("destination");

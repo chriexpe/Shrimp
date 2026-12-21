@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "appearance.h"
 #include <QApplication>
-#include <QFontDatabase>
 #include <QFrame>
 #include <QPainter>
 #include <QStyleHints>
@@ -15,19 +16,12 @@ const Papo::Palette &colors() {
 }
 
 void apply(QWidget *window) {
-    static const auto fonts = [] {
-        for (const auto name :
-             {"Inter-Regular", "Inter-Medium", "Inter-SemiBold", "JetBrainsMono-Regular"})
-            QFontDatabase::addApplicationFont(QString(":/assets/fonts/%1.ttf").arg(name));
-        return true;
-    }();
-    Q_UNUSED(fonts);
     const auto &c = colors();
     window->setObjectName("editor");
     window->setAttribute(Qt::WA_StyledBackground);
     // Papo-D7d-mock.html, video dialog. KDE supplies the native window frame and shadow.
     QString style = R"(
-        QWidget { color: @primary; font-family: "Inter"; font-size: @body; }
+        QWidget { color: @primary; font-size: @body; }
         QWidget#editor { background: @pill; }
         QFrame#divider { background: @lineSubtle; border: 0; }
         QLabel, QCheckBox { background: transparent; }
@@ -39,7 +33,7 @@ void apply(QWidget *window) {
                         font-weight: 600; padding: 2px 7px; border-radius: 6px; }
         QLabel#method[mode="copy"] { background: @copy; }
         QLabel#method[mode="encode"] { background: @encode; }
-        QLabel#timer, QLabel#summary, QDoubleSpinBox { font-family: "JetBrains Mono"; font-size: @control; }
+        QLabel#timer, QLabel#summary, QDoubleSpinBox { font-size: @control; }
         QLabel#timer { color: @secondary; }
         QLabel#summary { color: @muted; font-size: @caption; }
         QLineEdit, QComboBox, QDoubleSpinBox, QPushButton {
@@ -50,7 +44,7 @@ void apply(QWidget *window) {
         QLineEdit#destination { min-height: 30px; padding-right: 3px; }
         QDoubleSpinBox { padding: 0 4px; min-height: 26px; border-radius: @radius; }
         QDoubleSpinBox QLineEdit { background: transparent; border: none; padding: 0;
-                                   min-height: 0; font-family: "JetBrains Mono"; font-size: @control; }
+                                   min-height: 0; font-size: @control; }
         QComboBox, QPushButton { font-size: @control; }
         QComboBox { padding-right: 4px; combobox-popup: 0; }
         QComboBox::drop-down { border: none; width: 24px; }

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "encoder_cache.h"
 
 #include <QCryptographicHash>

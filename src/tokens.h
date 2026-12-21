@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 
 // sRGB values from Papo's offline design reference (assets/tokens.css).

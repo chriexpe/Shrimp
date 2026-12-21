@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "encoder.h"
 #include "encoder_cache.h"
 #include <QDir>

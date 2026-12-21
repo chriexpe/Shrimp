@@ -132,6 +132,14 @@ The editor and conversion picker use Papo’s Graphite and Light palettes accord
 to the desktop theme. [Shared design tokens](src/tokens.h) use the sRGB values from
 Papo’s offline design reference (`assets/tokens.css`). The control groups follow
 `Papo-D7-mock.html`, and the editor layout and timeline follow `Papo-D7d-mock.html`.
-The stage stays dark in both themes. [Inter](assets/fonts/Inter-OFL.txt) and
-[JetBrains Mono](assets/fonts/JetBrainsMono-OFL.txt) are bundled under the SIL Open
-Font License, with their notices installed alongside the application.
+The stage stays dark in both themes. Shrimp uses the desktop’s interface font
+and its fixed-width font for timecodes, numeric fields and export details.
+
+## License
+
+Shrimp is free software. You may redistribute it and modify it under the terms
+of the [GNU General Public License](LICENSE) as published by the Free Software
+Foundation, either version 3 or, at your option, any later version
+(`GPL-3.0-or-later`). Shrimp comes without any warranty.
+
+The portions adapted from DeepShrink retain their [MIT license and copyright notice](LICENSE-deepshrink-MIT.txt).

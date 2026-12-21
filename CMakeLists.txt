@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.22)
 project(Shrimp VERSION 0.1.0 LANGUAGES CXX)
 
@@ -15,9 +17,7 @@ target_include_directories(video PUBLIC src)
 target_link_libraries(video PUBLIC Qt6::Core)
 add_library(editor STATIC src/editor.cpp src/presets.cpp src/quick.cpp src/desktop_export.cpp src/preview.cpp src/timeline.cpp src/appearance.cpp)
 qt_add_resources(editor design PREFIX "/" FILES
-    assets/fonts/Inter-Regular.ttf assets/fonts/Inter-Medium.ttf assets/fonts/Inter-SemiBold.ttf
-    assets/fonts/JetBrainsMono-Regular.ttf assets/chevron.svg
-    assets/off.svg assets/on.svg)
+    assets/chevron.svg assets/off.svg assets/on.svg)
 target_link_libraries(editor PUBLIC video Qt6::Widgets Qt6::Multimedia Qt6::Concurrent Qt6::DBus KF6::JobWidgets)
 add_executable(shrimp src/main.cpp)
 target_link_libraries(shrimp PRIVATE editor)
@@ -27,7 +27,7 @@ configure_file(kde/shrimp-app.desktop.in shrimp-app.desktop @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/shrimp-app.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications RENAME shrimp.desktop)
 install(TARGETS shrimp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/shrimp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/kio/servicemenus)
-install(FILES LICENSE-deepshrink-MIT.txt assets/fonts/Inter-OFL.txt assets/fonts/JetBrainsMono-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/shrimp)
+install(FILES LICENSE LICENSE-deepshrink-MIT.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/shrimp)
 
 include(CTest)
 if(BUILD_TESTING)
