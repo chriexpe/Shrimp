@@ -1,0 +1,46 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=video/*;
+X-KDE-Protocols=file
+X-KDE-MaxNumberOfUrls=1
+X-KDE-Priority=TopLevel
+X-KDE-Submenu=Shrimp
+Icon=video-x-generic
+Actions=shrimp;shrimp-last;shrimp-quick-convert;_SEPARATOR_;shrimp-size08;shrimp-size16;shrimp-size25;
+
+[Desktop Action shrimp]
+Name=Compress or Edit Video…
+Name[pt_BR]=Comprimir ou editar vídeo…
+Icon=video-x-generic
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" %f
+
+[Desktop Action shrimp-last]
+Name=Export with Last Settings
+Name[pt_BR]=Exportar com as últimas configurações
+Icon=document-open-recent
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --last %f
+
+[Desktop Action shrimp-quick-convert]
+Name=Convert…
+Name[pt_BR]=Converter…
+Icon=edit-convert
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --convert %f
+
+[Desktop Action shrimp-size08]
+Name=Compress to 8 MB
+Name[pt_BR]=Comprimir para 8 MB
+Icon=archive-insert
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 8 %f
+
+[Desktop Action shrimp-size16]
+Name=Compress to 16 MB
+Name[pt_BR]=Comprimir para 16 MB
+Icon=archive-insert
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 16 %f
+
+[Desktop Action shrimp-size25]
+Name=Compress to 25 MB
+Name[pt_BR]=Comprimir para 25 MB
+Icon=archive-insert
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 25 %f

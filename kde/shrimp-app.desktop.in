@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Shrimp
+Icon=video-x-generic
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" %f
+NoDisplay=true
