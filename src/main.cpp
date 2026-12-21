@@ -17,6 +17,7 @@ int main(int argc, char **argv) {
     const auto args = app.arguments();
     const bool last = args.size() == 3 && args[1] == "--last";
     const bool convert = args.size() == 3 && args[1] == "--convert";
+    const bool anonymize = args.size() == 3 && args[1] == "--anonymize";
     const bool compress = args.size() == 4 && args[1] == "--compress" &&
                           QStringList{"auto", "8", "10", "16", "25"}.contains(args[2]);
     const QString path =
@@ -24,7 +25,8 @@ int main(int argc, char **argv) {
     if (path.isEmpty())
         return 0;
     const QFileInfo file(path);
-    if ((!last && !convert && !compress && args.size() > 2) || !file.isFile() || !file.isReadable()) {
+    if ((!last && !convert && !compress && !anonymize && args.size() > 2) || !file.isFile() ||
+        !file.isReadable()) {
         QMessageBox::warning(nullptr, "Shrimp", "Select one readable local video file.");
         return 1;
     }
@@ -42,6 +44,8 @@ int main(int argc, char **argv) {
         QMessageBox::warning(nullptr, "Shrimp", "No supported video with a known duration was found.");
         return 1;
     }
+    if (anonymize)
+        return runAnonymize(source);
     if (compress)
         return runQuick(source, compressionPreset(args[2]), false);
     if (convert || last) {

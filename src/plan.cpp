@@ -57,6 +57,7 @@ Source parseProbe(const QString &path, const QByteArray &json) {
     Source source;
     source.path = path;
     source.bytes = QFileInfo(path).size();
+    source.container = root["format"].toObject()["format_name"].toString();
     double seconds = root["format"].toObject()["duration"].toString().toDouble();
     for (const auto &item : root["streams"].toArray()) {
         const auto stream = item.toObject();
@@ -331,8 +332,11 @@ QStringList encodeArguments(const Plan &p, Pass pass, const QString &output) {
     args << "-i" << p.source.path;
     if (e.endMs < p.source.durationMs)
         args << "-t" << QString::number(p.durationMs()) + "ms";
-    args << "-map" << "0:V:0" << "-map_metadata" << "-1" << "-map_chapters" << "-1";
-    if (pass != Pass::Analysis && !e.mute && !p.source.audio.isEmpty())
+    args << "-map_metadata" << "-1" << "-map_chapters" << "-1";
+    args << "-map" << (p.metadataOnly ? "0:V" : "0:V:0");
+    if (p.metadataOnly)
+        args << "-map" << "0:a?";
+    else if (pass != Pass::Analysis && !e.mute && !p.source.audio.isEmpty())
         args << "-map" << "0:a:0";
     if (p.remux) {
         args << "-c" << "copy";
@@ -358,6 +362,11 @@ QStringList encodeArguments(const Plan &p, Pass pass, const QString &output) {
                  << QString::number(qMax(1, p.audioChannels)) << "-ar"
                  << (p.audioBps <= 32000 && !web ? "24000" : "48000") << "-b:a"
                  << QString::number(p.audioBps);
+    }
+    if (e.anonymize) {
+        // Suppress inherited track tags and FFmpeg's versioned muxer/encoder labels.
+        args << "-map_metadata:s" << "-1" << "-fflags" << "+bitexact" << "-metadata"
+             << "encoder=" << "-metadata:s" << "encoder=";
     }
     if (e.format == Format::Mp4)
         args << "-movflags" << "+faststart";

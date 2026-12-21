@@ -4,6 +4,7 @@
 #include "appearance.h"
 #include "desktop_export.h"
 #include "preferences.h"
+#include "privacy.h"
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
@@ -25,6 +26,7 @@ static Edit quickEdit(const Source &source, const Preset &preset) {
     edit.shortSide = preset.shortSide;
     edit.fps = preset.fps;
     edit.mute = preset.mute && !source.audio.isEmpty();
+    edit.anonymize = preset.anonymize;
     edit.priority = preset.priority;
     edit.preserveAudio = preset.preserveAudio;
     edit.legacy = preset.codec == "legacy";
@@ -64,6 +66,8 @@ Plan quickPlan(const Source &source, const QList<Encoder> &encoders, const Prese
 QString quickDestination(const Plan &plan) {
     const QFileInfo input(plan.source.path);
     const auto &edit = plan.edit;
+    if (edit.anonymize)
+        return randomDestination(input.dir(), edit.format);
     const auto tag = edit.limit                ? QString::number(edit.limit / 1000000., 'g', 7) + "MB"
                      : edit.qualityCompression ? QString("compressed")
                                                : edit.encoder.codec;
@@ -148,30 +152,40 @@ bool chooseConversion(const Source &source, const QList<Encoder> &encoders, Pres
     return dialog.exec() == QDialog::Accepted;
 }
 
+static int runQuickExport(const Plan &plan, std::function<Plan()> prepare = {});
+
+int runAnonymize(const Source &source) {
+    return runQuickExport(anonymizePlan(source));
+}
+
 int runQuick(const Source &source, Preset preset, bool convert) {
-    qApp->setQuitOnLastWindowClosed(false);
     // A size shortcut already determines the filename. Start its Plasma job before
     // discovery so even a cold cache can be checked and cancelled without a window.
-    Plan plan;
-    const bool prepareInBackground =
-        !convert && (preset.shortcut || preset.limited || preset.codec == "auto");
-    if (!prepareInBackground) {
-        const auto encoders = availableEncoders();
-        if (encoders.isEmpty()) {
-            QMessageBox::warning(nullptr, "Shrimp", "No working video encoders found. Check FFmpeg.");
-            return 1;
-        }
-        if (convert && !chooseConversion(source, encoders, preset))
-            return 0;
-        plan = quickPlan(source, encoders, preset);
-        if (!plan.error.isEmpty()) {
-            QMessageBox::warning(nullptr, "Shrimp", plan.error);
-            return 1;
-        }
-    } else {
+    if (!convert && (preset.shortcut || preset.limited || preset.codec == "auto")) {
+        Plan plan;
         plan.source = source;
         plan.edit = quickEdit(source, preset);
+        return runQuickExport(
+            plan, [source, preset] { return quickPlan(source, availableEncoders(), preset); });
     }
+    qApp->setQuitOnLastWindowClosed(false);
+    const auto encoders = availableEncoders();
+    if (encoders.isEmpty()) {
+        QMessageBox::warning(nullptr, "Shrimp", "No working video encoders found. Check FFmpeg.");
+        return 1;
+    }
+    if (convert && !chooseConversion(source, encoders, preset))
+        return 0;
+    const auto plan = quickPlan(source, encoders, preset);
+    if (!plan.error.isEmpty()) {
+        QMessageBox::warning(nullptr, "Shrimp", plan.error);
+        return 1;
+    }
+    return runQuickExport(plan);
+}
+
+static int runQuickExport(const Plan &plan, std::function<Plan()> prepare) {
+    qApp->setQuitOnLastWindowClosed(false);
     const auto path = quickDestination(plan);
     Export task;
     // QProgressDialog starts its own force-show timer even if show() is never called.
@@ -201,12 +215,10 @@ int runQuick(const Source &source, Preset preset, bool convert) {
         },
         Qt::QueuedConnection);
     QTimer::singleShot(0, &task, [&] {
-        if (prepareInBackground) {
-            task.prepareAndStart(
-                [source, preset] { return quickPlan(source, availableEncoders(), preset); }, path);
-        } else {
+        if (prepare)
+            task.prepareAndStart(std::move(prepare), path);
+        else
             task.start(plan, path);
-        }
     });
     return qApp->exec();
 }

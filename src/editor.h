@@ -35,6 +35,7 @@ private:
     void updatePlan();
     void browse();
     void chooseDefault();
+    void randomizeName();
     void start();
     void finish(const QString &path, const QString &error);
 
@@ -55,6 +56,7 @@ private:
     QComboBox *codec = new QComboBox;
     QComboBox *format = new QComboBox, *resolution = new QComboBox, *fps = new QComboBox;
     QCheckBox *mute = new QCheckBox("Remove audio");
+    QCheckBox *anonymize = new QCheckBox("Anonymize");
     QLabel *method = new QLabel;
     QLabel *summary = new QLabel, *status = new QLabel;
     QPushButton *play = new QPushButton;
@@ -66,4 +68,5 @@ private:
     QPushButton *save = new QPushButton, *cancel = new QPushButton("Cancel");
     QPushButton *open = new QPushButton("Open video"), *folder = new QPushButton("Open folder");
     QString outputBase, suggested, saved;
+    QString previousName;
 };

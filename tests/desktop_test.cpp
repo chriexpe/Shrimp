@@ -83,14 +83,16 @@ private slots:
         preset.setValue("codec", "vp9");
         preset.setValue("limited", false);
         preset.sync();
-        for (const auto &mode : QStringList{"compress-cancel", "compress", "quality", "compress-best",
-                                            "last-cancel", "last"}) {
+        for (const auto &mode : QStringList{"anonymize", "compress-cancel", "compress", "quality",
+                                            "compress-best", "last-cancel", "last"}) {
             const bool best = mode == "compress-best";
+            const bool anonymize = mode == "anonymize";
             if (best) {
                 QSettings prefs(dir.filePath("shrimp/preferences.ini"), QSettings::IniFormat);
                 prefs.setValue("format", "webm");
                 prefs.setValue("codec", "best");
                 prefs.setValue("encoder", "cpu");
+                prefs.setValue("anonymize", true);
             }
             const bool quality = mode == "quality";
             const bool compress = quality || mode.startsWith("compress");
@@ -100,8 +102,9 @@ private slots:
             view.state.clear();
             view.progress = false;
             const int before = server.requests;
-            proc.start(binary, compress ? QStringList{"--compress", quality ? "auto" : "8", clip}
-                                        : QStringList{"--last", clip});
+            proc.start(binary, anonymize  ? QStringList{"--anonymize", clip}
+                               : compress ? QStringList{"--compress", quality ? "auto" : "8", clip}
+                                          : QStringList{"--last", clip});
             QVERIFY(proc.waitForStarted());
             QTRY_VERIFY_WITH_TIMEOUT(proc.state() == QProcess::NotRunning, 30000);
             QCOMPARE(proc.exitCode(), 0);
@@ -111,9 +114,17 @@ private slots:
             QTRY_VERIFY(view.result >= 0);
             QCOMPARE(view.result, cancel ? 1 : 0);
             auto target = dir.filePath(quality    ? "test & sample-compressed.mp4"
-                                       : best     ? "test & sample-8MB.webm"
                                        : compress ? "test & sample-8MB.mp4"
                                                   : "test & sample-vp9.webm");
+            if (anonymize || best) {
+                target = QUrl(view.state["destUrl"].toString()).toLocalFile();
+                QCOMPARE(QFileInfo(target).absolutePath(), dir.path());
+                QCOMPARE(QFileInfo(target).completeBaseName().size(), 15);
+                QCOMPARE(QFileInfo(target).suffix(), best ? "webm" : "mp4");
+                QVERIFY(!target.contains("sample"));
+            }
+            if (anonymize)
+                QVERIFY(!QFileInfo::exists(dir.filePath("shrimp/encoders.json")));
             if (quality || best) {
                 QVERIFY(QFileInfo(target).size() < original);
                 QProcess probe;
@@ -131,7 +142,7 @@ private slots:
                 QCOMPARE(QUrl(view.state["destUrl"].toString()).toLocalFile(), target);
                 QVERIFY(!view.state["title"].toString().isEmpty());
             }
-            if (!cancel && !compress)
+            if (!cancel && !compress && !anonymize)
                 QVERIFY(view.progress);
             QVERIFY(QDir(dir.path()).entryList({".shrimp-*"}, QDir::Hidden | QDir::Dirs).isEmpty());
             QCOMPARE(QFileInfo(clip).size(), original);

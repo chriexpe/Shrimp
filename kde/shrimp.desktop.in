@@ -9,7 +9,7 @@ X-KDE-MaxNumberOfUrls=1
 X-KDE-Priority=TopLevel
 X-KDE-Submenu=Shrimp
 Icon=shrimp
-Actions=shrimp;shrimp-last;shrimp-quick-convert;_SEPARATOR_;shrimp-auto;shrimp-size08;shrimp-size16;shrimp-size25;
+Actions=shrimp;shrimp-last;shrimp-quick-convert;shrimp-quick-privacy;_SEPARATOR_;shrimp-auto;shrimp-size08;shrimp-size16;shrimp-size25;
 
 [Desktop Action shrimp]
 Name=Compress or Edit Video…
@@ -28,6 +28,12 @@ Name=Convert…
 Name[pt_BR]=Converter…
 Icon=edit-convert
 Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --convert %f
+
+[Desktop Action shrimp-quick-privacy]
+Name=Anonymize Video
+Name[pt_BR]=Anonimizar vídeo
+Icon=view-hidden
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --anonymize %f
 
 [Desktop Action shrimp-auto]
 Name=Compress (No Size Limit)

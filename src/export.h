@@ -6,6 +6,7 @@
 #include <QFutureWatcher>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -31,12 +32,15 @@ private:
     void runPass(Pass next);
     Pass targetPass() const;
     void passFinished(int code, QProcess::ExitStatus status);
+    void verifyMetadata();
+    void publish();
     void complete(const QString &path, const QString &error);
 
     Plan plan;
     QString destination, output, phase;
     std::unique_ptr<QTemporaryDir> scratch;
     QProcess process;
+    QTimer verifyTimeout;
     Pass pass = Pass::Quality;
     int corrections = 0;
     bool preparing = false;

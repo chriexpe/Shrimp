@@ -4,6 +4,7 @@
 #include "desktop_export.h"
 #include "preferences.h"
 #include "presets.h"
+#include "privacy.h"
 #include <QAction>
 #include <QButtonGroup>
 #include <QDesktopServices>
@@ -149,7 +150,6 @@ Editor::Editor(const Source &video) : source(video), destination(new Destination
     });
     connect(&job, &Export::finished, this, &Editor::finish);
     restorePreset();
-    chooseDefault();
     updatePlan();
     player.setVideoSink(&preview->sink);
     player.setAudioOutput(&audio);
@@ -253,6 +253,12 @@ void Editor::makePreview(QVBoxLayout *layout) {
                                  .arg(source.video.toUpper(), fileSize(source.bytes)),
                              "source"));
     details->addStretch();
+    anonymize->setObjectName("anonymize");
+    anonymize->setLayoutDirection(Qt::RightToLeft);
+    anonymize->setToolTip("Use a random filename and check for identifying metadata before saving.\n"
+                          "Video, voices and data embedded in the media can still identify you.");
+    details->addWidget(anonymize);
+    details->addSpacing(Papo::md);
     mute->setObjectName("mute");
     mute->setText(source.audio.isEmpty() ? "No audio" : "Mute");
     mute->setToolTip("Remove audio from the preview and exported video");
@@ -388,6 +394,15 @@ void Editor::makeOutput(QVBoxLayout *layout) {
     layout->addLayout(header);
     header->addWidget(label("Edit video", "heading"));
     header->addWidget(destination, 1);
+    auto *shuffle = new QPushButton;
+    shuffle->setObjectName("randomizeName");
+    shuffle->setAccessibleName("Generate random filename");
+    shuffle->setToolTip("Generate a random filename without changing export settings");
+    shuffle->setFixedSize(32, 32);
+    shuffle->setIcon(Appearance::shuffle());
+    shuffle->setIconSize(QSize(18, 18));
+    header->addWidget(shuffle);
+    connect(shuffle, &QPushButton::clicked, this, &Editor::randomizeName);
     preferencesButton->setObjectName("preferences");
     preferencesButton->setAccessibleName("Compression preferences");
     preferencesButton->setToolTip("Dolphin compression preferences (Ctrl+,)");
@@ -402,7 +417,27 @@ void Editor::makeOutput(QVBoxLayout *layout) {
     pick->setText("Save to…");
     pick->setToolTip("Choose the output file");
     connect(pick, &QAction::triggered, this, &Editor::browse);
+    connect(anonymize, &QCheckBox::toggled, this, [this, pick](bool enabled) {
+        destination->setReadOnly(enabled);
+        pick->setToolTip(enabled ? "Choose the output folder" : "Choose the output file");
+        if (enabled) {
+            previousName = QFileInfo(destination->text()).completeBaseName();
+            randomizeName();
+        } else {
+            const auto dir = QFileInfo(destination->text()).dir();
+            const auto suffix = "." + extension(Format(format->currentIndex()));
+            destination->setText(previousName.isEmpty() ? QString()
+                                                        : dir.filePath(previousName + suffix));
+            chooseDefault();
+        }
+    });
     connect(destination, &QLineEdit::textChanged, this, &Editor::updatePlan);
+}
+
+void Editor::randomizeName() {
+    const QFileInfo current(destination->text());
+    const auto dir = current.isAbsolute() ? current.dir() : QFileInfo(source.path).dir();
+    destination->setText(randomDestination(dir, Format(format->currentIndex())));
 }
 
 void Editor::chooseDefault() {
@@ -423,6 +458,13 @@ void Editor::chooseDefault() {
 }
 
 void Editor::browse() {
+    if (anonymize->isChecked()) {
+        const QFileInfo current(destination->text());
+        const auto folder = QFileDialog::getExistingDirectory(this, "Save to folder", current.path());
+        if (!folder.isEmpty())
+            destination->setText(QDir(folder).filePath(current.fileName()));
+        return;
+    }
     const auto suffix = "." + extension(plan.edit.format);
     auto path = QFileDialog::getSaveFileName(this, "Save a new video", destination->text(),
                                              "Video (*" + suffix + ")", nullptr,
@@ -445,6 +487,7 @@ void Editor::updatePlan() {
     edit.shortSide = resolution->currentData().toInt();
     edit.fps = fps->currentData().toInt();
     edit.mute = mute->isChecked();
+    edit.anonymize = anonymize->isChecked();
     plan = ready && index < 0 ? autoCodecPlan(source, edit, encoders, !edit.limit)
                               : planExport(source, edit);
     if (checking)
@@ -521,7 +564,9 @@ void Editor::finish(const QString &path, const QString &error) {
     }
     savePreset();
     saved = path;
-    if (path != suggested) {
+    if (anonymize->isChecked()) {
+        randomizeName();
+    } else if (path != suggested) {
         const QFileInfo result(path);
         outputBase = result.dir().filePath(result.completeBaseName());
         suggested = path;

@@ -13,7 +13,7 @@ find_package(KF6JobWidgets REQUIRED)
 find_program(FFMPEG ffmpeg REQUIRED)
 find_program(FFPROBE ffprobe REQUIRED)
 
-add_library(video STATIC src/encoder.cpp src/encoder_cache.cpp src/plan.cpp src/auto_plan.cpp src/export.cpp)
+add_library(video STATIC src/encoder.cpp src/encoder_cache.cpp src/plan.cpp src/auto_plan.cpp src/export.cpp src/privacy.cpp)
 target_include_directories(video PUBLIC src)
 target_link_libraries(video PUBLIC Qt6::Core PRIVATE Qt6::Concurrent)
 add_library(editor STATIC src/editor.cpp src/preferences.cpp src/presets.cpp src/quick.cpp src/desktop_export.cpp src/preview.cpp src/timeline.cpp src/appearance.cpp)

@@ -18,6 +18,7 @@ struct Source {
     int audioChannels = 0;
     int audioBps = 0;
     bool hdr = false;
+    QString container;
 };
 
 struct Edit {
@@ -36,6 +37,7 @@ struct Edit {
     Priority priority = Priority::Balanced;
     bool qualityCompression = false; // Encode even if the original streams would fit.
     bool onlyIfSmaller = false;      // A quick compression should never publish a larger copy.
+    bool anonymize = false;
 };
 
 struct Plan {
@@ -48,6 +50,7 @@ struct Plan {
     bool useQualityPass = false;
     bool copyAudio = false;
     bool remux = false;
+    bool metadataOnly = false; // The standalone action keeps all audio and video streams.
     QString error;
 
     int durationMs() const { return edit.endMs - edit.startMs; }

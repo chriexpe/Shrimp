@@ -26,6 +26,7 @@ static bool containsAction(QMenu &menu) {
             return names == QStringList{"Compress or Edit Video…",
                                         "Export with Last Settings",
                                         "Convert…",
+                                        "Anonymize Video",
                                         "-",
                                         "Compress (No Size Limit)",
                                         "Compress to 8 MB",

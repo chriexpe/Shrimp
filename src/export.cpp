@@ -3,6 +3,7 @@
 #include "export.h"
 
 #include "auto_plan.h"
+#include "privacy.h"
 #include <QDir>
 #include <QtConcurrentRun>
 #include <cerrno>
@@ -177,6 +178,38 @@ void Export::passFinished(int code, QProcess::ExitStatus status) {
         return complete({}, "Could not fit this clip. Increase the limit or shorten the video.");
     }
 
+    if (plan.edit.anonymize)
+        return verifyMetadata();
+    publish();
+}
+
+void Export::verifyMetadata() {
+    // Reuse the cancellable process while the result is still private.
+    process.disconnect(this);
+    process.readAllStandardOutput();
+    process.readAllStandardError();
+    connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            complete({}, "Could not start ffprobe to verify metadata. No copy was saved.");
+    });
+    connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (cancelled)
+            return complete({}, {});
+        if (status != QProcess::NormalExit || code || !process.readAllStandardError().isEmpty() ||
+            !cleanMetadata(process.readAllStandardOutput()))
+            return complete({}, "Could not verify metadata removal. No copy was saved.");
+        publish();
+    });
+    verifyTimeout.setSingleShot(true);
+    connect(&verifyTimeout, &QTimer::timeout, &process, &QProcess::kill, Qt::UniqueConnection);
+    verifyTimeout.start(15000);
+    auto args = probeArguments(output);
+    args.prepend("-show_chapters");
+    process.start("ffprobe", args);
+    emit progress(99, "Verifying metadata");
+}
+
+void Export::publish() {
     // Atomic and no-clobber, including a file or symlink created while encoding.
     if (renameat2(AT_FDCWD, QFile::encodeName(output).constData(), AT_FDCWD,
                   QFile::encodeName(destination).constData(), RENAME_NOREPLACE) != 0)
@@ -185,6 +218,7 @@ void Export::passFinished(int code, QProcess::ExitStatus status) {
 }
 
 void Export::complete(const QString &path, const QString &error) {
+    verifyTimeout.stop();
     process.disconnect(this);
     worker.disconnect(this);
     scratch.reset();

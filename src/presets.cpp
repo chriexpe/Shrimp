@@ -25,6 +25,7 @@ Preset readPreset() {
     preset.codec = values.value("codec").toString();
     preset.gpu = values.value("gpu", false).toBool();
     preset.mute = values.value("mute", false).toBool();
+    preset.anonymize = values.value("anonymize", false).toBool();
     const auto side = values.value("Resolution", -1).toInt();
     if (QList<int>{0, 1080, 720, 480, 360}.contains(side))
         preset.shortSide = side;
@@ -42,6 +43,8 @@ void Editor::restorePreset() {
     fps->setCurrentIndex(fps->findData(preset.fps));
     mute->setChecked(!source.audio.isEmpty() && preset.mute);
     format->setCurrentIndex(int(preset.format));
+    chooseDefault();
+    anonymize->setChecked(preset.anonymize);
 
     auto *rescan = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_R), this);
     connect(rescan, &QShortcut::activated, this, [this] {
@@ -162,6 +165,7 @@ void Editor::refreshCodecs(QString preferred, bool gpu) {
 void Editor::savePreset() const {
     auto values = settings();
     values.setValue("limited", limited->isChecked());
+    values.setValue("anonymize", anonymize->isChecked());
     values.setValue("megabytes", amount->value());
     values.setValue("format", extension(plan.edit.format));
     const bool automatic = codec->currentData().toInt() == -1;

@@ -13,6 +13,7 @@ struct Preset {
     int shortSide = -1;
     int fps = -1;
     bool mute = false;
+    bool anonymize = false;
     // Only Dolphin compression shortcuts read the separate preferences file.
     bool shortcut = false;
     bool preserveAudio = false;

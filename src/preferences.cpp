@@ -2,6 +2,7 @@
 
 #include "preferences.h"
 #include "appearance.h"
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QGridLayout>
@@ -60,6 +61,7 @@ Preset compressionPreset(const QString &target) {
     const auto audio = values.value("audio").toString();
     preset.mute = audio == "remove";
     preset.preserveAudio = audio == "preserve";
+    preset.anonymize = values.value("anonymize", false).toBool();
     return preset;
 }
 
@@ -125,6 +127,11 @@ void showPreferences(QWidget *parent, const QList<Encoder> &encoders) {
     audio->addItem("Remove", "remove");
     audio->setToolTip("Preserve copies compatible audio and reserves its bitrate. Other tracks are "
                       "converted to AAC or Opus.");
+    auto *anonymize = new QCheckBox("Anonymize output");
+    anonymize->setObjectName("anonymize");
+    anonymize->setToolTip(
+        "Use a random filename and verify metadata removal for every compression shortcut.");
+    body->addWidget(anonymize);
     auto *hint = new QLabel;
     hint->setObjectName("status");
     hint->setWordWrap(true);
@@ -194,6 +201,7 @@ void showPreferences(QWidget *parent, const QList<Encoder> &encoders) {
         QObject::connect(field, &QComboBox::currentIndexChanged, &dialog, refresh);
     auto values = preferences();
     auto load = [&](bool defaults) {
+        anonymize->setChecked(!defaults && values.value("anonymize", false).toBool());
         for (auto *box : fields) {
             if (box == codec)
                 continue;
@@ -211,6 +219,7 @@ void showPreferences(QWidget *parent, const QList<Encoder> &encoders) {
     QObject::connect(reset, &QPushButton::clicked, &dialog, [&] { load(true); });
     QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
     QObject::connect(save, &QPushButton::clicked, &dialog, [&] {
+        values.setValue("anonymize", anonymize->isChecked());
         for (const auto *box : fields)
             values.setValue(box->objectName(), box->currentData());
         values.sync();

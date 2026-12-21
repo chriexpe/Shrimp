@@ -5,10 +5,12 @@
 #include "editor.h"
 #include "encoder_cache.h"
 #include "preferences.h"
+#include "privacy.h"
 #include "quick.h"
 #include <QAbstractItemView>
 #include <QCryptographicHash>
 #include <QFontDatabase>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -588,6 +590,7 @@ private slots:
             dialog->findChild<QComboBox *>("priority")->setCurrentText("Quality");
             dialog->findChild<QComboBox *>("fps")->setCurrentText("Up to 30 fps");
             dialog->findChild<QComboBox *>("audio")->setCurrentText("Remove");
+            dialog->findChild<QCheckBox *>("anonymize")->setChecked(true);
             if (qEnvironmentVariableIsSet("SHRIMP_PREFERENCES_SCREENSHOT"))
                 dialog->grab().save(qEnvironmentVariable("SHRIMP_PREFERENCES_SCREENSHOT"));
             dialog->findChild<QPushButton *>("export")->click();
@@ -598,10 +601,119 @@ private slots:
         QCOMPARE(prefs.priority, Priority::Quality);
         QCOMPARE(prefs.fps, 30);
         QVERIFY(!prefs.limited && !prefs.gpu && prefs.mute);
+        QVERIFY(prefs.anonymize && compressionPreset("8").anonymize);
+        QVERIFY(!readPreset().anonymize);
+        QVERIFY(!window.findChild<QCheckBox *>("anonymize")->isChecked());
         QCOMPARE(window.findChild<QComboBox *>("Format")->currentText(), "WebM");
         QCOMPARE(readPreset().codec, "vp9");
         QCOMPARE(readPreset().fps, 15);
         QVERIFY(!readPreset().mute);
+    }
+
+    void randomNameAndAnonymize() {
+        Editor window(source);
+        window.show();
+        auto *field = window.findChild<QLineEdit *>("destination");
+        auto *shuffle = window.findChild<QPushButton *>("randomizeName");
+        auto *privacy = window.findChild<QCheckBox *>("anonymize");
+        auto *save = window.findChild<QPushButton *>("export");
+        QVERIFY(field && shuffle && privacy && save && !shuffle->icon().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(), 15000);
+        QTemporaryDir other;
+        QVERIFY(other.isValid());
+        field->setText(other.filePath("Custom name.mp4"));
+        shuffle->click();
+        const auto first = field->text();
+        QCOMPARE(QFileInfo(first).absolutePath(), other.path());
+        const QRegularExpression randomName("^[A-Za-z0-9]{15}\\.mp4$");
+        QVERIFY(randomName.match(QFileInfo(first).fileName()).hasMatch());
+        QVERIFY(!privacy->isChecked() && !field->isReadOnly());
+        shuffle->click();
+        const auto manual = field->text();
+        QVERIFY(manual != first);
+        privacy->click();
+        QVERIFY(field->isReadOnly() && field->text() != manual);
+        const auto generated = field->text();
+        shuffle->click();
+        QVERIFY(privacy->isChecked() && generated != field->text());
+        privacy->click();
+        QCOMPARE(field->text(), manual);
+        QVERIFY(!field->isReadOnly());
+        privacy->click();
+        const auto path = field->text();
+        save->click();
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path), 10000);
+        QVERIFY(readPreset().anonymize && !compressionPreset("8").anonymize);
+        QVERIFY(path != field->text() &&
+                randomName.match(QFileInfo(field->text()).fileName()).hasMatch());
+        const auto last = quickPlan(source, availableEncoders(), readPreset());
+        QVERIFY(last.edit.anonymize);
+        QVERIFY(randomName.match(QFileInfo(quickDestination(last)).fileName()).hasMatch());
+        Editor next(source);
+        QVERIFY(next.findChild<QCheckBox *>("anonymize")->isChecked());
+        auto *restored = next.findChild<QLineEdit *>("destination");
+        QVERIFY(randomName.match(QFileInfo(restored->text()).fileName()).hasMatch());
+        const auto stem = QFileInfo(restored->text()).completeBaseName();
+        next.findChild<QComboBox *>("Format")->setCurrentText("WebM");
+        QCOMPARE(QFileInfo(restored->text()).fileName(), stem + ".webm");
+    }
+
+    void metadataOnly() {
+        const auto input = dir.filePath("private.mkv");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v",
+                                              "error",
+                                              "-i",
+                                              source.path,
+                                              "-map",
+                                              "0:v",
+                                              "-map",
+                                              "0:a",
+                                              "-map",
+                                              "0:a",
+                                              "-c",
+                                              "copy",
+                                              "-metadata",
+                                              "title=Secret",
+                                              "-metadata",
+                                              "location=+32.234-100.112/",
+                                              "-metadata:s:a:1",
+                                              "title=SecretMic",
+                                              "-metadata:s:v",
+                                              "comment=SecretCamera",
+                                              input}),
+                 0);
+        const auto plan = anonymizePlan(probe(input));
+        QVERIFY(plan.remux && plan.edit.anonymize && !plan.sample);
+        const auto path = quickDestination(plan);
+        QVERIFY(path.endsWith(".mkv") && !path.contains("private.mkv"));
+        Export job;
+        QSignalSpy done(&job, &Export::finished);
+        job.start(plan, path);
+        QVERIFY(done.wait(10000));
+        QVERIFY2(done[0][1].toString().isEmpty(), qPrintable(done[0][1].toString()));
+        QProcess inspect;
+        inspect.start("ffprobe", QStringList{"-show_chapters"} + probeArguments(path));
+        QVERIFY(inspect.waitForFinished());
+        auto json = inspect.readAllStandardOutput();
+        QVERIFY(!json.contains("Secret") && !json.contains("+32.234") && cleanMetadata(json));
+        QCOMPARE(QJsonDocument::fromJson(json).object()["streams"].toArray().size(), 3);
+        auto hashes = [](const QString &file) {
+            QProcess hash;
+            hash.start("ffmpeg",
+                       {"-v", "error", "-i", file, "-map", "0", "-c", "copy", "-f", "streamhash", "-"});
+            if (!hash.waitForFinished() || hash.exitCode())
+                return QByteArray();
+            return hash.readAllStandardOutput();
+        };
+        const auto before = hashes(input);
+        QVERIFY(!before.isEmpty());
+        QCOMPARE(hashes(path), before);
+        QVERIFY(!cleanMetadata("{}"));
+        QVERIFY(!cleanMetadata(
+            R"({"streams":[{"codec_type":"video","tags":{"title":"Secret"}}],"format":{},"chapters":[]})"));
+        QVERIFY(!cleanMetadata(
+            R"({"streams":[{"codec_type":"video"}],"format":{"tags":{"location":"Secret"}},"chapters":[]})"));
+        QVERIFY(!cleanMetadata(R"({"streams":[{"codec_type":"video"}],"format":{},"chapters":[{}]})"));
     }
 
     void quickActions() {

@@ -13,6 +13,8 @@ Right-click one local video in KDE Dolphin and open **Shrimp**.
 - **Convert…** opens a small picker using the same encoder cache as the editor.
   Select MP4, WebM or MKV, then click a CPU or GPU codec to save a copy with
   the original frame rate, resolution and audio enabled, without a size limit.
+- **Anonymize Video** saves a randomly named copy with identifying metadata removed.
+  It copies the video and audio streams without re-encoding or looking for encoders.
 - **Compress (No Size Limit)** defaults to a constant-quality MP4 with the original
   frame rate and display dimensions (rounded to even pixels when necessary).
   It prefers AV1, then HEVC, using hardware when available. It copies compatible
@@ -28,6 +30,27 @@ Plasma shows the export stage, progress and a cancel action. A size shortcut use
 background job from encoder discovery through export. If the Plasma job service is
 unavailable, quick exports lasting over 400 ms open one minimized progress window.
 Successful quick exports finish without a confirmation dialog.
+
+## Random filenames and metadata
+
+Click **Shuffle** beside the filename to generate a new 15-character name in the
+selected folder. Each click keeps the extension and leaves all export settings
+alone. You can edit the generated name.
+
+The separate **Anonymize** switch beside **Mute** generates a fresh random name,
+strips container and track tags and checks the result with ffprobe before saving.
+While it is on, use Shuffle to generate another name or the folder icon to pick a
+directory. Turning it off restores the previous name. Each successful anonymized
+export gets a new name. If verification fails, Shrimp discards the temporary copy.
+
+The standalone Dolphin action (`shrimp --anonymize FILE`) keeps all regular video
+and audio tracks. It drops cover art, subtitles, chapters, attachments and data
+tracks. MP4, MKV and WebM keep their format. MOV uses MP4 and other inputs use MKV
+when the streams are compatible. The action fails if the streams cannot be copied.
+
+These checks cover tags visible to ffprobe. Technical fields such as format brands,
+track durations and generic muxer labels can remain. Faces, voices, text on screen
+and data embedded in the encoded streams can still identify someone.
 
 ## Dolphin compression preferences
 
@@ -55,6 +78,8 @@ and encoder. Newer codecs can take longer and may need newer players.
 - **Audio** can stay on Auto, preserve compatible audio or remove it.
   Preserve reserves the original audio bitrate when known, leaving fewer bits
   for video. Incompatible audio is converted to AAC or Opus.
+- **Anonymize output** enables random filenames and metadata verification for
+  all four compression shortcuts. It defaults to off.
 
 Shrimp stores these preferences in `$XDG_CONFIG_HOME/shrimp/preferences.ini`
 (normally `~/.config/shrimp/preferences.ini`).
@@ -123,7 +148,7 @@ CPU option. GPU selection applies to encoding. A compatible stream copy skips
 the encoder entirely.
 
 Successful editor exports save the size limit and switch, container, codec, CPU/GPU
-preference, resolution cap, frame rate and mute choice locally in
+preference, resolution cap, frame rate, mute and anonymize choices locally in
 `$XDG_CONFIG_HOME/shrimp/presets.ini` (normally `~/.config/shrimp/presets.ini`).
 Silent clips leave the mute preference alone. Crop, trim and file paths stay
 specific to the clip. If the selected encoder disappears, Shrimp prefers the
@@ -182,7 +207,8 @@ and reuse compatible first-pass statistics. If the clip still cannot fit, no
 result is published. Output, samples and pass logs live in a private temporary
 directory in the destination folder until a successful atomic rename.
 
-The first video stream and, unless muted, first audio track are selected. Encoded audio
+Editor, conversion and compression exports select the first video stream and,
+unless muted, the first audio track. Encoded audio
 keeps mono sources mono and uses at most two channels. Tight budgets can downmix
 stereo to mono. Extra tracks, subtitles, chapters and source metadata are omitted.
 Encoding uses 4:2:0 SDR, with 10-bit input for libx265, libsvtav1 and libvvenc and

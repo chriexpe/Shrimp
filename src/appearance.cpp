@@ -65,7 +65,7 @@ void apply(QWidget *window) {
         QCheckBox:focus { color: @link; }
         QCheckBox::indicator:focus { border: 1px solid @link; width: 34px; height: 18px; }
         QPushButton { background: transparent; padding: 0 12px; }
-        QPushButton#preferences { padding: 0; font-size: 18px; }
+        QPushButton#preferences, QPushButton#randomizeName { padding: 0; font-size: 18px; }
         QPushButton#mark { border-color: transparent; padding: 0; }
         QPushButton:hover, QComboBox:hover { background: @hover; }
         QPushButton:pressed { background: @accentSoft; color: @link; }
@@ -156,6 +156,19 @@ QIcon transport(bool playing) {
     } else {
         p.drawPolygon(QPolygon({{6, 4}, {18, 11}, {6, 18}}));
     }
+    return QIcon(image);
+}
+
+QIcon shuffle() {
+    auto image = canvas();
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor(colors().secondary), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(QPolygon({{2, 16}, {6, 16}, {15, 6}, {20, 6}}));
+    p.drawPolyline(QPolygon({{2, 6}, {6, 6}, {8, 8}}));
+    p.drawPolyline(QPolygon({{13, 14}, {15, 16}, {20, 16}}));
+    for (int y : {6, 16})
+        p.drawPolyline(QPolygon({{17, y - 3}, {20, y}, {17, y + 3}}));
     return QIcon(image);
 }
 

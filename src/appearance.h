@@ -14,4 +14,5 @@ QHBoxLayout *segments(QBoxLayout *parent);
 void divider(QVBoxLayout *parent);
 QIcon transport(bool playing);
 QIcon folder();
+QIcon shuffle();
 } // namespace Appearance
