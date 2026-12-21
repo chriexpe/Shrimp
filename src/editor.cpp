@@ -415,11 +415,12 @@ void Editor::makeOutput(QVBoxLayout *layout) {
     connect(preferencesButton, &QPushButton::clicked, this, [this] { showPreferences(this, encoders); });
     auto *pick = destination->addAction(Appearance::folder(), QLineEdit::TrailingPosition);
     pick->setText("Save to…");
-    pick->setToolTip("Choose the output file");
+    const bool folderOnly = qEnvironmentVariableIsSet("FLATPAK_ID");
+    pick->setToolTip(folderOnly ? "Choose the output folder" : "Choose the output file");
     connect(pick, &QAction::triggered, this, &Editor::browse);
-    connect(anonymize, &QCheckBox::toggled, this, [this, pick](bool enabled) {
+    connect(anonymize, &QCheckBox::toggled, this, [this, pick, folderOnly](bool enabled) {
         destination->setReadOnly(enabled);
-        pick->setToolTip(enabled ? "Choose the output folder" : "Choose the output file");
+        pick->setToolTip(enabled || folderOnly ? "Choose the output folder" : "Choose the output file");
         if (enabled) {
             previousName = QFileInfo(destination->text()).completeBaseName();
             randomizeName();
@@ -436,7 +437,7 @@ void Editor::makeOutput(QVBoxLayout *layout) {
 
 void Editor::randomizeName() {
     const QFileInfo current(destination->text());
-    const auto dir = current.isAbsolute() ? current.dir() : QFileInfo(source.path).dir();
+    const auto dir = current.isAbsolute() ? current.dir() : source.outputDirectory();
     destination->setText(randomDestination(dir, Format(format->currentIndex())));
 }
 
@@ -449,7 +450,7 @@ void Editor::chooseDefault() {
     }
     if (outputBase.isEmpty()) {
         const QFileInfo input(source.path);
-        outputBase = input.dir().filePath(input.completeBaseName() + "-edited");
+        outputBase = source.outputDirectory().filePath(input.completeBaseName() + "-edited");
     }
     suggested = outputBase + suffix;
     for (int i = 2; QFileInfo::exists(suggested); ++i)
@@ -458,7 +459,9 @@ void Editor::chooseDefault() {
 }
 
 void Editor::browse() {
-    if (anonymize->isChecked()) {
+    // Export stages temporary files beside the result. Ask the portal for a directory
+    // instead of a single save-file grant, which cannot accommodate those files.
+    if (anonymize->isChecked() || qEnvironmentVariableIsSet("FLATPAK_ID")) {
         const QFileInfo current(destination->text());
         const auto folder = QFileDialog::getExistingDirectory(this, "Save to folder", current.path());
         if (!folder.isEmpty())

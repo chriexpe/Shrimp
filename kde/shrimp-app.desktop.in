@@ -3,6 +3,13 @@
 [Desktop Entry]
 Type=Application
 Name=Shrimp
-Icon=shrimp
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" %f
-NoDisplay=true
+GenericName=Video Compressor and Editor
+GenericName[pt_BR]=Compressor e editor de vídeos
+Comment=Compress, trim, crop and convert videos
+Comment[pt_BR]=Comprima, corte, recorte e converta vídeos
+Icon=@SHRIMP_DESKTOP_ID@
+Exec=@SHRIMP_EXEC@ %f
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=compress;trim;crop;convert;resize;transcode;metadata;
+MimeType=video/mp4;video/webm;video/x-matroska;video/quicktime;video/x-msvideo;video/mpeg;video/mp2t;video/x-flv;video/x-ms-wmv;video/ogg;video/3gpp;video/x-m4v;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "desktop_export.h"
+#ifdef SHRIMP_PLASMA
 #include <KJob>
 #include <KUiServerV2JobTracker>
 #include <QApplication>
@@ -66,3 +67,8 @@ bool trackExport(Export &task, const Plan &plan, const QString &destination) {
     notification->start();
     return true;
 }
+#else
+bool trackExport(Export &, const Plan &, const QString &) {
+    return false;
+}
+#endif

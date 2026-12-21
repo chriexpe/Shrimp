@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@SHRIMP_APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Shrimp</name>
+  <summary>Compress, trim, crop and convert videos</summary>
+  <developer id="io.github.chriexpe">
+    <name>chriexpe</name>
+  </developer>
+  <description>
+    <p>Choose a file size for a video you want to share. Shrimp adjusts the
+    resolution, frame rate and bitrate to fit your limit. You can also keep
+    the original dimensions and compress without a size limit.</p>
+    <p>Trim a clip on the timeline, crop the picture, mute the sound or remove
+    identifying metadata. Export to MP4, WebM or MKV. Processing happens on
+    your computer and the original file stays untouched.</p>
+  </description>
+  <launchable type="desktop-id">@SHRIMP_DESKTOP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/chriexpe/Shrimp</url>
+  <url type="bugtracker">https://github.com/chriexpe/Shrimp/issues</url>
+  <url type="vcs-browser">https://github.com/chriexpe/Shrimp</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@PROJECT_VERSION@" date="2026-12-21">
+      <description>
+        <p>Choose a target size, edit a clip and export a new video.
+        Optional Dolphin shortcuts provide quick compression and metadata removal.</p>
+      </description>
+    </release>
+  </releases>
+</component>

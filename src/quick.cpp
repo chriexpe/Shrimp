@@ -65,13 +65,14 @@ Plan quickPlan(const Source &source, const QList<Encoder> &encoders, const Prese
 
 QString quickDestination(const Plan &plan) {
     const QFileInfo input(plan.source.path);
+    const auto dir = plan.source.outputDirectory();
     const auto &edit = plan.edit;
     if (edit.anonymize)
-        return randomDestination(input.dir(), edit.format);
+        return randomDestination(dir, edit.format);
     const auto tag = edit.limit                ? QString::number(edit.limit / 1000000., 'g', 7) + "MB"
                      : edit.qualityCompression ? QString("compressed")
                                                : edit.encoder.codec;
-    const auto base = input.dir().filePath(input.completeBaseName() + "-" + tag);
+    const auto base = dir.filePath(input.completeBaseName() + "-" + tag);
     const auto suffix = "." + extension(edit.format);
     auto path = base + suffix;
     for (int i = 2; QFileInfo::exists(path) || QFileInfo(path).isSymLink(); ++i)

@@ -2,9 +2,47 @@
 
 # Shrimp
 
-Compress, crop, trim and convert videos directly from KDE Dolphin. Shrimp uses Qt 6 and FFmpeg to process files locally.
+Shrink a video to fit an upload limit, trim a clip or convert it to MP4, WebM
+or MKV. Shrimp is a standalone Linux app. It processes files locally with Qt 6
+and FFmpeg and always saves a new copy.
 
-Right-click one local video in KDE Dolphin and open **Shrimp**.
+Launch **Shrimp** from your applications menu and choose a video, or use
+**Open With → Shrimp** in your file manager. Choose a size and click **Export video**.
+You can also [trim and crop](#editor) or [remove metadata](#random-filenames-and-metadata).
+
+## Flatpak
+
+With Flatpak installed, open the bundle in your software center or run the
+following commands from the folder containing the download on x86-64.
+
+```sh
+flatpak install --user ./Shrimp-x86_64.flatpak
+flatpak run io.github.chriexpe.Shrimp
+```
+
+The KDE runtime supplies Qt, FFmpeg and ffprobe on any supported Linux desktop.
+You do not need Plasma or Dolphin. Available codecs depend on the runtime's
+codec extensions and your GPU. The first install may download shared runtimes.
+For direct downloads, install a newer bundle to update the app.
+
+Shrimp can write to your **Videos** folder. When you open a file from elsewhere
+through the desktop file picker, exports default to Videos. To save somewhere
+else, click the folder icon to grant access to a destination directory.
+Click the filename to edit it. Flatpak settings are separate from native settings.
+
+See [building the Flatpak](packaging/README.md) to create a local bundle.
+
+## Optional Dolphin shortcuts
+
+The native KDE build installs a service menu by default. For Flatpak, you can
+install the separate `shrimp-flatpak.desktop` file alongside the app with
+
+```sh
+install -Dm755 shrimp-flatpak.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/kio/servicemenus/shrimp-flatpak.desktop"
+```
+
+Use one service menu at a time. Remove that file to uninstall the Flatpak
+shortcuts. Right-click one local video in KDE Dolphin and open **Shrimp**.
 
 - **Compress or Edit Video…** opens the full editor.
 - **Export with Last Settings** runs the last successful editor preset on the full clip.
@@ -24,7 +62,8 @@ Right-click one local video in KDE Dolphin and open **Shrimp**.
   with MP4 and audio enabled. These shortcuts prefer hardware H.264 when available.
   If a GPU encode exceeds the limit, Auto can retry on the CPU.
 
-Quick exports save beside the original and leave the editor preset alone. For example,
+Quick exports leave the editor preset alone. They save beside the original
+when the folder is accessible, or in Videos for Flatpak portal files. For example,
 a 16 MB export of `clip.mov` becomes `clip-16MB.mp4`, then `clip-16MB-2.mp4` if needed.
 Plasma shows the export stage, progress and a cancel action. A size shortcut uses one
 background job from encoder discovery through export. If the Plasma job service is
@@ -88,7 +127,7 @@ Shrimp stores these preferences in `$XDG_CONFIG_HOME/shrimp/preferences.ini`
 
 The editor starts with a 10 MB ceiling. Pick a preset or enter a custom limit
 (1 MB = 1,000,000 bytes), then click **Export video** or press Ctrl+S.
-The suggested output is a new file beside the original. Click the filename to edit
+The suggested output is a new file. Click the filename to edit
 the full path or use the folder icon to choose a destination. Existing files are never replaced.
 
 - **Size** offers 8, 10, 16, 25 and 50 MB shortcuts and an editable limit. Turn off
@@ -158,7 +197,7 @@ remove the settings file with the editor closed.
 ## Build and install on Linux
 
 Use CMake 3.22+, a C++20 compiler, Qt 6.8+ Widgets, Concurrent, D-Bus, SVG image plugin, Multimedia with its FFmpeg backend,
-KDE Frameworks 6 JobWidgets,
+KDE Frameworks 6 JobWidgets for optional Plasma progress reporting,
 and FFmpeg with ffprobe, libx264, AAC, libvpx-vp9 and libopus. Tests use Qt Test,
 FFmpeg 7+ and optionally KF6 KIO for Dolphin service-menu checks. With `dbus-run-session`
 installed, an isolated test checks progress, completion and cancellation over D-Bus.
@@ -173,13 +212,14 @@ ctest --test-dir build --output-on-failure
 cmake --install build
 ```
 
+To build without KDE dependencies or shortcuts, add
+`-DSHRIMP_PLASMA=OFF -DSHRIMP_DOLPHIN=OFF` to the CMake configuration command.
 Set the install prefix at configure time. The generated service menu uses the absolute
 executable path so Dolphin need not have the install directory on its PATH.
 If an existing Dolphin window has cached its menus, reopen it. The executable also
 accepts one local path or opens a file chooser when run without arguments.
 The shortcuts call `shrimp --last FILE`, `shrimp --convert FILE`,
-`shrimp --compress auto FILE` or `shrimp --compress 16 FILE` (also 8 or 25, with 10 still accepted from the command line). The hidden application entry in
-`share/applications` gives Plasma a name and icon for export jobs.
+`shrimp --compress auto FILE` or `shrimp --compress 16 FILE` (also 8 or 25, with 10 still accepted from the command line).
 
 To uninstall this per-user installation, remove the files listed in
 `build/install_manifest.txt` after checking the paths.

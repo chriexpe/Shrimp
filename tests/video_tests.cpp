@@ -86,6 +86,28 @@ private slots:
         edit.endMs = source.durationMs;
     }
 
+    void forwardedVideoDestination() {
+        const auto previous = qgetenv("FLATPAK_ID");
+        qputenv("FLATPAK_ID", "io.github.chriexpe.Shrimp");
+        auto forwarded = source;
+        forwarded.path = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
+                         "/doc/abc123/camera.mp4";
+        const auto originalDir = source.outputDirectory();
+        const auto editedDir = forwarded.outputDirectory();
+        const auto quick = quickDestination(planExport(forwarded, edit));
+        const auto random = quickDestination(anonymizePlan(forwarded));
+        if (previous.isNull())
+            qunsetenv("FLATPAK_ID");
+        else
+            qputenv("FLATPAK_ID", previous);
+
+        const QDir videos(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+        QCOMPARE(originalDir, QFileInfo(source.path).dir());
+        QCOMPARE(editedDir, videos);
+        QCOMPARE(QFileInfo(quick).dir(), videos);
+        QCOMPARE(QFileInfo(random).dir(), videos);
+    }
+
     void packetBudget() {
         QCOMPARE(source.audioChannels, 1);
         Source clip = source;

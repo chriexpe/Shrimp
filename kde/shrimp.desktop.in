@@ -8,53 +8,53 @@ X-KDE-Protocols=file
 X-KDE-MaxNumberOfUrls=1
 X-KDE-Priority=TopLevel
 X-KDE-Submenu=Shrimp
-Icon=shrimp
+Icon=@SHRIMP_DESKTOP_ID@
 Actions=shrimp;shrimp-last;shrimp-quick-convert;shrimp-quick-privacy;_SEPARATOR_;shrimp-auto;shrimp-size08;shrimp-size16;shrimp-size25;
 
 [Desktop Action shrimp]
 Name=Compress or Edit Video…
 Name[pt_BR]=Comprimir ou editar vídeo…
-Icon=shrimp
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" %f
+Icon=@SHRIMP_DESKTOP_ID@
+Exec=@SHRIMP_EXEC@ @SHRIMP_FILE@
 
 [Desktop Action shrimp-last]
 Name=Export with Last Settings
 Name[pt_BR]=Exportar com as últimas configurações
 Icon=document-open-recent
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --last %f
+Exec=@SHRIMP_EXEC@ --last @SHRIMP_FILE@
 
 [Desktop Action shrimp-quick-convert]
 Name=Convert…
 Name[pt_BR]=Converter…
 Icon=edit-convert
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --convert %f
+Exec=@SHRIMP_EXEC@ --convert @SHRIMP_FILE@
 
 [Desktop Action shrimp-quick-privacy]
 Name=Anonymize Video
 Name[pt_BR]=Anonimizar vídeo
 Icon=view-hidden
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --anonymize %f
+Exec=@SHRIMP_EXEC@ --anonymize @SHRIMP_FILE@
 
 [Desktop Action shrimp-auto]
 Name=Compress (No Size Limit)
 Name[pt_BR]=Comprimir (sem limite de tamanho)
 Icon=archive-insert
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress auto %f
+Exec=@SHRIMP_EXEC@ --compress auto @SHRIMP_FILE@
 
 [Desktop Action shrimp-size08]
 Name=Compress to 8 MB
 Name[pt_BR]=Comprimir para 8 MB
 Icon=archive-insert
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 8 %f
+Exec=@SHRIMP_EXEC@ --compress 8 @SHRIMP_FILE@
 
 [Desktop Action shrimp-size16]
 Name=Compress to 16 MB
 Name[pt_BR]=Comprimir para 16 MB
 Icon=archive-insert
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 16 %f
+Exec=@SHRIMP_EXEC@ --compress 16 @SHRIMP_FILE@
 
 [Desktop Action shrimp-size25]
 Name=Compress to 25 MB
 Name[pt_BR]=Comprimir para 25 MB
 Icon=archive-insert
-Exec="@CMAKE_INSTALL_FULL_BINDIR@/shrimp" --compress 25 %f
+Exec=@SHRIMP_EXEC@ --compress 25 @SHRIMP_FILE@

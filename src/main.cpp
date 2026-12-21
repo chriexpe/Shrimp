@@ -10,9 +10,9 @@
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("shrimp");
-    app.setDesktopFileName("shrimp");
+    app.setDesktopFileName(SHRIMP_DESKTOP_ID);
     app.setApplicationDisplayName("Shrimp");
-    app.setWindowIcon(QIcon::fromTheme("shrimp", QIcon(":/assets/shrimp.svg")));
+    app.setWindowIcon(QIcon::fromTheme(SHRIMP_DESKTOP_ID, QIcon(":/assets/shrimp.svg")));
 
     const auto args = app.arguments();
     const bool last = args.size() == 3 && args[1] == "--last";

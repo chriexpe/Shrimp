@@ -51,8 +51,10 @@ QString signature(const QList<Encoder> &candidates) {
 
     // Track linked codec libraries and VA-API drivers on common Linux layouts.
     QStringList roots{"/usr/lib", "/usr/lib64", "/usr/local/lib"};
-    for (const auto &dir : QDir("/usr/lib").entryInfoList({"*-linux-gnu"}, QDir::Dirs))
+    for (const auto &dir : QDir("/usr/lib").entryInfoList({"*-linux-gnu"}, QDir::Dirs)) {
         roots.append(dir.absoluteFilePath());
+        roots.append(dir.absoluteFilePath() + "/codecs-extra/lib");
+    }
     for (auto &root : roots)
         root = QFileInfo(root).canonicalFilePath();
     roots.removeAll(QString{});

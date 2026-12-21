@@ -3,6 +3,7 @@
 #pragma once
 
 #include "encoder.h"
+#include <QDir>
 #include <QRect>
 #include <QStringList>
 
@@ -19,6 +20,8 @@ struct Source {
     int audioBps = 0;
     bool hdr = false;
     QString container;
+
+    QDir outputDirectory() const;
 };
 
 struct Edit {

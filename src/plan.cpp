@@ -7,8 +7,20 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStandardPaths>
 #include <cmath>
 #include <limits>
+
+QDir Source::outputDirectory() const {
+    // A file forwarded through the document portal does not grant its parent directory.
+    const auto parent = QFileInfo(path).absoluteDir();
+    if (qEnvironmentVariableIsSet("FLATPAK_ID")) {
+        const auto docs = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/doc/";
+        if (parent.path().startsWith(docs) || !QFileInfo(parent.path()).isWritable())
+            return QDir(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+    }
+    return parent;
+}
 
 QString extension(Format format) {
     switch (format) {
